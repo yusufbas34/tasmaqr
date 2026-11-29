@@ -49,6 +49,7 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
 .sum{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 @media (max-width:1000px){.sum{grid-template-columns:1fr}}
 .sum > div{min-width:0}
+.sum.stack{grid-template-columns:1fr}
 .st{width:100%;font-size:12px}
 .st caption{font-weight:700;background:var(--accent);color:#fff;border:1px solid var(--line);border-bottom:0;padding:4px}
 .st th,.st td{border:1px solid var(--line);padding:3px 6px;text-align:left;white-space:nowrap}
@@ -60,6 +61,9 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
 .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:12px}
 @media (max-width:900px){.cards{grid-template-columns:1fr}}
 .card{border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.ttag{display:inline-block;font-weight:700;padding:1px 6px;border-radius:4px}
+.ttag.w{background:var(--accent-soft);color:var(--accent)}
+.ttag.wss,.card .t.wss{background:#ffe3ea;color:#c2185b}
 .card .t{background:var(--accent-soft);color:var(--accent);padding:6px 8px;font-weight:600;font-size:12px;text-align:center;border-bottom:1px solid var(--line)}
 .imgslot{height:260px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;border-bottom:1px solid var(--line);
   background:var(--bg);position:relative;cursor:pointer;padding:8px;text-align:center}
@@ -120,6 +124,17 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
           <div id="fileInfo" class="small" style="margin-top:6px"></div>
         </div>
         <input id="file" type="file" accept=".xlsb,.xlsx,.xlsm,.xls" hidden>
+        <div id="dropSS" class="drop" tabindex="0" role="button" aria-label="Sıfır satış raporu seç" style="margin-top:10px;padding:14px">
+          <strong>Sıfır satış raporu (isteğe bağlı)</strong><br>
+          <span class="muted small">"Option Kod", "Sıfır Satış %", "Stoklu Mağaza" başlıkları okunur</span>
+          <div id="ssInfo" class="small" style="margin-top:6px"></div>
+        </div>
+        <input id="fileSS" type="file" accept=".xlsb,.xlsx,.xlsm,.xls,.csv" hidden>
+        <div class="row" style="margin-top:8px">
+          <span class="chip" title="Sıfır satış raporunda bu oranın üstündeki satırlar dikkate alınır.">Sıfır Satış % &gt; <input id="ssPct" type="number" step="1" min="0" value="25">%</span>
+          <span class="chip" title="Sıfır satış raporunda stoklu mağaza sayısı bu değerin üstündeki satırlar dikkate alınır.">Stoklu Mağaza &gt; <input id="ssMag" type="number" step="1" min="0" value="10"></span>
+        </div>
+        <div class="row small" style="margin-top:6px"><span class="ttag w">[W]</span> sadece worst listesinde <span class="ttag wss">[W+SS]</span> worst + sıfır satış listesinde</div>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px">
         <div class="small muted" style="font-weight:700">Şartlar</div>
@@ -256,9 +271,12 @@ const METRICS = [
   ['MAG GMROI','magGmRaw','dec'],
   ['MAG a göre GMROI','magGm','pct'],
   ['STR','str','pct'],
+  ['Sıfır Satış Ülke Sayısı','ssN','int','ss'],
+  ['Sıfır Satış % (Ort.)','ssAvg','pct','ss'],
 ];
+const metricsFor = sel => METRICS.filter(m=>m[3]!=='ss' || sel.some(o=>o.ssN));  // sıfır satış satırları sadece gerekiyorsa
 // Metrik satırı: YD için alternatif başlık/sütun varsa onu kullan
-const mOf = (m,o) => (m[3] && o.scope==='YurtDisi') ? [m[3][0],m[3][1],m[2]] : [m[0],m[1],m[2]];
+const mOf = (m,o) => (Array.isArray(m[3]) && o.scope==='YurtDisi') ? [m[3][0],m[3][1],m[2]] : [m[0],m[1],m[2]];
 // Excel'de Direktör boşsa kullanılacak eşleşme (Excel'deki dolu değerler önceliklidir)
 const DEFAULT_DIREKTOR = {'CHINO DUVARI':'Aylin Rençber','BLAZER CEKET':'Aylin Rençber','KRAVAT/PAPYON':'Aylin Rençber','DOKUMA ALT':'Aylin Rençber',
   'DIŞ GİYİM':'Abdullah Karakurt','DOKUMA ÜST':'Abdullah Karakurt','ÖRME':'Uğur Külahlı','ÖRME BASIC':'Uğur Külahlı','TRİKO':'Uğur Külahlı'};
@@ -423,6 +441,7 @@ const selectedIn = g=>g.list.filter(o=>state.selected.has(selKey(o)));
 function render(){
   const lc=$('liveCounts'); if(lc && !state.readOnly){ const n=state.groups.reduce((a,g)=>a+g.list.length,0);
     lc.innerHTML=`<b>${n}</b> uygun option · <b>${state.selected.size}</b> seçildi`; }
+  if(typeof ssRows!=='undefined' && ssRows.length) setTimeout(updateSSInfo,0);
   const has = state.groups.length>0;
   for(const id of ['btnEml','btnCopy','btnSave','btnSave2','btnPreview','btnFind']) $(id).disabled=!has;
   $('summary').innerHTML = has ? summaryHTML(false) : '<div class="empty">Şartlara uyan option bulunamadı ya da dosya yüklenmedi.</div>';
@@ -457,10 +476,10 @@ function googleLink(o){ return 'https://www.google.com/search?tbm=isch&q='+encod
 
 function cardEl(o){
   const el=document.createElement('div'); el.className='card';
-  el.innerHTML=`<div class="t">${esc(o.ozel)}-${esc(o.urunAd)} - ${esc(o.renkTanim)} -${esc(o.renkKod)}${wkTag(o)}
+  el.innerHTML=`<div class="t${o.ssN?' wss':''}">${o.ssN?'[W+SS]':'[W]'} ${esc(o.ozel)}-${esc(o.urunAd)} - ${esc(o.renkTanim)} -${esc(o.renkKod)}${wkTag(o)}
 </div>
     <div class="imgslot" tabindex="0" data-key="${esc(o.key)}" aria-label="Ürün görseli: yapıştır veya sürükle"></div>
-    <table class="mt"><tbody>${METRICS.map(m=>{ const [l,k,t]=mOf(m,o); return `<tr><td>${esc(l)}</td><td>${fmt(o[k],t)}</td></tr>`; }).join('')}</tbody></table>`;
+    <table class="mt"><tbody>${metricsFor(selectedIn(state.groups.find(g=>g.scope===o.scope&&g.list.includes(o))||{list:[o]})).map(m=>{ const [l,k,t]=mOf(m,o); return `<tr><td>${esc(l)}</td><td>${fmt(o[k],t)}</td></tr>`; }).join('')}</tbody></table>`;
   const slot=el.querySelector('.imgslot'); fillSlot(slot,o);
   slot.addEventListener('click',e=>{ if(e.target.closest('a,button')) return; setActive(slot); });
   slot.addEventListener('focus',()=>setActive(slot));
@@ -583,22 +602,23 @@ function sumTable(scope,forMail){
   for(const g of state.groups.filter(g=>g.scope===scope)) for(const o of selectedIn(g)) rows.push(o);
   if(!forMail){
     return `<div class="scroll"><table class="st"><caption>${sc[1]}</caption><thead><tr>${groupMode==='direktor'?'<th>Direktör</th>':''}<th>BuyerGrupTanim</th><th>UrunAd</th><th>RenkKod</th><th>RenkTanim</th>
-      <th class="r">Ortalma Reyon Devir Hızı</th><th class="b">GMROI (Son 7 Gün)</th><th>Geçilen Sipariş Adet</th></tr></thead><tbody>
+      <th class="r">Ortalma Reyon Devir Hızı</th><th class="b">GMROI (Son 7 Gün)</th><th>Geçilen Sipariş Adet</th><th>Sıfır Satış %</th></tr></thead><tbody>
       ${rows.map(o=>`<tr>${groupMode==='direktor'?`<td>${esc(o.direktor)}</td>`:''}<td>${esc(o.buyer)}</td><td>${esc(o.urunAd)}${wkTag(o)}</td><td>${esc(o.renkKod)}</td><td>${esc(o.renkTanim)}</td>
-      <td class="n">${fmt(o.dh,'dec')}</td><td class="n">${fmt(o.gmroi,'dec')}</td><td class="n">${fmt(o.sip,'int')}</td></tr>`).join('')||'<tr><td colspan="8">Uygun option yok</td></tr>'}
+      <td class="n">${fmt(o.dh,'dec')}</td><td class="n">${fmt(o.gmroi,'dec')}</td><td class="n">${fmt(o.sip,'int')}</td><td class="n">${o.ssN?fmt(o.ssAvg,'pct'):''}</td></tr>`).join('')||'<tr><td colspan="9">Uygun option yok</td></tr>'}
       </tbody></table></div>`;
   }
   const th=(t,c)=>`<td style="${B}${TD}background:#f2f2f2;padding:2px 5px;">${P(t,'font-weight:bold;text-align:center;'+(c?'color:'+c+';':''))}</td>`;
   const td=(t,r)=>`<td style="${B}${TD}padding:1px 5px;white-space:nowrap;">${P(t,'white-space:nowrap;'+(r?'text-align:right;':''))}</td>`;
   return `<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;">
-    <tr><td colspan="${groupMode==='direktor'?8:7}" style="${B}${TD}background:#3d2cff;padding:3px;">${P(sc[1],'color:#ffffff;font-weight:bold;text-align:center;')}</td></tr>
-    <tr>${groupMode==='direktor'?th('Direktör'):''}${th('BuyerGrupTanim')}${th('UrunAd')}${th('RenkKod')}${th('RenkTanim')}${th('Ortalma Reyon<br>Devir Hızı','#c00000')}${th('GMROI<br>(Son 7 Gün)','#0070c0')}${th('Geçilen<br>Sipariş Adet')}</tr>
-    ${rows.map(o=>`<tr>${groupMode==='direktor'?td(esc(o.direktor)):''}${td(esc(o.buyer))}${td(esc(o.urunAd)+wkTagMail(o))}${td(esc(o.renkKod))}${td(esc(o.renkTanim))}${td(fmt(o.dh,'dec'),1)}${td(fmt(o.gmroi,'dec'),1)}${td(fmt(o.sip,'int'),1)}</tr>`).join('')}
+    <tr><td colspan="${groupMode==='direktor'?9:8}" style="${B}${TD}background:#3d2cff;padding:3px;">${P(sc[1],'color:#ffffff;font-weight:bold;text-align:center;')}</td></tr>
+    <tr>${groupMode==='direktor'?th('Direktör'):''}${th('BuyerGrupTanim')}${th('UrunAd')}${th('RenkKod')}${th('RenkTanim')}${th('Ortalma Reyon<br>Devir Hızı','#c00000')}${th('GMROI<br>(Son 7 Gün)','#0070c0')}${th('Geçilen<br>Sipariş Adet')}${th('Sıfır<br>Satış %','#c2185b')}</tr>
+    ${rows.map(o=>`<tr>${groupMode==='direktor'?td(esc(o.direktor)):''}${td(esc(o.buyer))}${td(esc(o.urunAd)+wkTagMail(o))}${td(esc(o.renkKod))}${td(esc(o.renkTanim))}${td(fmt(o.dh,'dec'),1)}${td(fmt(o.gmroi,'dec'),1)}${td(fmt(o.sip,'int'),1)}${td(o.ssN?fmt(o.ssAvg,'pct'):'',1)}</tr>`).join('')}
   </table>`;
 }
 function summaryHTML(forMail){
-  if(!forMail) return `<div class="sum"><div>${sumTable('YurtDisi')}</div><div>${sumTable('YurtIci')}</div></div>`;
-  return `<table cellspacing="0" cellpadding="0"><tr><td valign="top" style="padding-right:16px;">${sumTable('YurtDisi',true)}</td><td valign="top">${sumTable('YurtIci',true)}</td></tr></table>`;
+  if(!forMail) return `<div class="sum stack"><div>${sumTable('YurtDisi')}</div><div>${sumTable('YurtIci')}</div></div>`;
+  // Mailde YD ve TR tabloları alt alta
+  return sumTable('YurtDisi',true)+P('&nbsp;')+sumTable('YurtIci',true);
 }
 // imgSrc: (key, src) => mail için src
 function mailHTML(imgSrc){
@@ -610,11 +630,11 @@ function mailHTML(imgSrc){
     const sc=SCOPES.find(s=>s[0]===g.scope); const n=sel.length;
     h+=`<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin-bottom:18px;">`;
     h+=`<tr><td colspan="${n*2}" style="${B}background:#3d2cff;padding:4px;">${P(esc(sc[2])+' / '+esc(g.buyer),'font-size:13px;line-height:16px;text-align:center;font-weight:bold;color:#ffffff;')}</td></tr>`;
-    h+=`<tr>${sel.map(o=>`<td colspan="2" style="${B}padding:2px 4px;width:260px;background:#eeecff;">${P(`${esc(o.ozel)}-${esc(o.urunAd)} - ${esc(o.renkTanim)} -${esc(o.renkKod)}${wkTagMail(o)}`,'text-align:center;color:#3d2cff;font-weight:bold;')}</td>`).join('')}</tr>`;
+    h+=`<tr>${sel.map(o=>`<td colspan="2" style="${B}padding:2px 4px;width:260px;background:${o.ssN?'#ffe3ea':'#eeecff'};">${P(`${o.ssN?'[W+SS]':'[W]'} ${esc(o.ozel)}-${esc(o.urunAd)} - ${esc(o.renkTanim)} -${esc(o.renkKod)}${wkTagMail(o)}`,'text-align:center;color:'+(o.ssN?'#c2185b':'#3d2cff')+';font-weight:bold;')}</td>`).join('')}</tr>`;
     h+=`<tr>${sel.map(o=>{ const s=images[o.key]; const src=s?imgSrc(o.key,s):'';
       const [w,hh]=imgSize(o.key);
       return `<td colspan="2" valign="middle" style="${B}padding:3px;">${P(src?`<img src="${esc(src)}" width="${w}" height="${hh}" style="width:${w}px;height:${hh}px;border:0;" alt="${esc(o.urunAd)}">`:'RESİM','text-align:center;line-height:normal;mso-line-height-rule:at-least;')}</td>`; }).join('')}</tr>`;
-    for(const m of METRICS){
+    for(const m of metricsFor(sel)){
       h+=`<tr>${sel.map(o=>{ const [l,k,t]=mOf(m,o); return `<td style="${B}padding:1px 5px;white-space:nowrap;">${P(esc(l),'font-weight:bold;white-space:nowrap;')}</td><td style="${B}padding:1px 6px;white-space:nowrap;width:60px;">${P(fmt(o[k],t),'text-align:right;white-space:nowrap;')}</td>`; }).join('')}</tr>`;
     }
     h+='</table>';
@@ -710,6 +730,54 @@ function readWorkbook(data){
 }
 
 // ---------- Olaylar ----------
+// ---------- Sıfır satış raporu ----------
+let ssRows=[];           // {code, pct(0-1), mag, country}
+const normCode = c => String(c??'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+function parseSS(wb){
+  const H=h=>norm(h).toLowerCase().replace(/[\[\]]/g,'').replace(/\s+/g,' ');
+  for(const n of wb.SheetNames){
+    const a=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:null});
+    for(let r=0;r<Math.min(a.length,30);r++){ const hdr=(a[r]||[]).map(H);
+      const ci=hdr.indexOf('option kod'); if(ci<0) continue;
+      const pi=hdr.findIndex(h=>h==='sıfır satış %'||h==='sifir satis %'||/^s[ıi]f[ıi]r sat[ıi][şs] ?%/.test(h));
+      const mi=hdr.findIndex(h=>/^stoklu ma[ğg]aza/.test(h));
+      const ui=hdr.findIndex(h=>/[üu]lke|country/.test(h));
+      if(pi<0||mi<0) throw new Error('"Sıfır Satış %" veya "Stoklu Mağaza" başlığı bulunamadı ('+n+' sayfası).');
+      const out=[]; for(let i=r+1;i<a.length;i++){ const row=a[i]; if(!row) continue; const code=normCode(row[ci]); if(!code) continue;
+        let pct=num(typeof row[pi]==='string'?row[pi].replace('%',''):row[pi]); if(pct==null) continue;
+        if(typeof row[pi]==='string' && /%/.test(row[pi])) pct/=100; else if(pct>1) pct/=100;   // %30 / 30 / 0,30 hepsi 0,30
+        out.push({code,pct,mag:num(row[mi])||0,country:ui>=0?norm(row[ui]):'',idx:i}); }
+      return {sheet:n,rows:out,hasCountry:ui>=0};
+    }
+  }
+  throw new Error('"Option Kod" başlığı bulunamadı.');
+}
+// Seçim kriteri: Sıfır Satış % > eşik ve Stoklu Mağaza > eşik olan satırlar; ülke sayısı ve ortalama oran
+function applySS(){
+  if(!ssRows.length) return;
+  const pT=(+$('ssPct').value||0)/100, mT=+$('ssMag').value||0; const by=new Map();
+  for(const r of ssRows){ if(!(r.pct>pT && r.mag>mT)) continue; if(!by.has(r.code)) by.set(r.code,[]); by.get(r.code).push(r); }
+  for(const o of state.rows){ const list=by.get(normCode(o.key))||by.get(normCode(o.ozel+o.renkKod));
+    if(list&&list.length){ o.ssN=new Set(list.map(r=>r.country||('#'+r.idx))).size; o.ssAvg=list.reduce((a,r)=>a+r.pct,0)/list.length; }
+    else { o.ssN=0; o.ssAvg=null; } }
+}
+async function loadSS(f){
+  if(typeof XLSX==='undefined'){ toast('Excel okuyucu yüklenemedi; internet bağlantısını kontrol et.'); return; }
+  $('ssInfo').textContent='Okunuyor…';
+  try{ const wb=readWorkbook(new Uint8Array(await f.arrayBuffer())); const r=parseSS(wb); ssRows=r.rows; ssFile=f.name; applySS(); render(); updateSSInfo(); }
+  catch(e){ console.error(e); $('ssInfo').innerHTML=`<span class="tag warn">Hata</span> ${esc(e.message)}`; }
+}
+let ssFile='';
+function updateSSInfo(){ if(!ssRows.length) return; let w=0,ws=0; for(const g of state.groups) for(const o of selectedIn(g)){ w++; if(o.ssN) ws++; }
+  $('ssInfo').innerHTML=`<span class="tag ok">${esc(ssFile)}</span> <span class="muted">${ssRows.length} satır · seçili ${w} optiondan <b>${ws}</b> tanesi sıfır satışta</span>`; }
+$('dropSS').onclick=()=>$('fileSS').click();
+$('dropSS').onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){e.preventDefault();$('fileSS').click();} };
+$('fileSS').onchange=e=>{ const f=e.target.files[0]; if(f) loadSS(f); e.target.value=''; };
+['dragover','dragenter'].forEach(ev=>$('dropSS').addEventListener(ev,e=>{e.preventDefault();$('dropSS').classList.add('over');}));
+['dragleave','drop'].forEach(ev=>$('dropSS').addEventListener(ev,()=>$('dropSS').classList.remove('over')));
+$('dropSS').addEventListener('drop',e=>{ e.preventDefault(); const f=e.dataTransfer.files[0]; if(f) loadSS(f); });
+for(const id of ['ssPct','ssMag']){ const h=()=>{ applySS(); render(); updateSSInfo(); saveSettings(); }; $(id).addEventListener('input',h); $(id).addEventListener('change',h); }
+
 async function loadFile(f){
   if(typeof XLSX==='undefined'){ toast('Excel okuyucu yüklenemedi; internet bağlantısını kontrol et.'); return; }
   $('fileInfo').textContent='Okunuyor…';
@@ -719,7 +787,7 @@ async function loadFile(f){
     const wk=findWeek(wb)||isoWeekId();
     state={ week:wk, fileName:f.name, rows, groups:[], selected:new Set(), readOnly:false };
     $('week').value=wk;
-    await loadPrevKeys(); buildGroups(); render(); if(!$("limitsPanel").hidden) renderLimits();
+    applySS(); await loadPrevKeys(); buildGroups(); render(); updateSSInfo(); if(!$("limitsPanel").hidden) renderLimits();
     const n=state.groups.reduce((a,g)=>a+g.list.length,0);
     findAll();
     $('fileInfo').innerHTML=`<span class="tag ok">${esc(f.name)}</span> <span class="muted">“${esc(sheetName)}” · ${rows.length} satır · <span id="liveCounts"></span></span>`; render();
@@ -785,11 +853,11 @@ $('importFile').onchange=async e=>{ const f=e.target.files[0]; if(!f) return; tr
   await renderHistory(); toast('Yedek yüklendi'); }catch(err){ toast('Yedek dosyası okunamadı'); } e.target.value=''; };
 
 async function saveSettings(){ await DB.put('settings','s',{to:$('mTo').value,cc:$('mCc').value,subj:$('mSubj').value,intro:$('mIntro').value,
-  proxy:$('proxy').value,dhOp:$('cDHop').value,gmOp:$('cGMop').value,dh:$('cDH').value,gm:$('cGM').value,str:$('cSTR').value,scopeLims:slGet(),raf:$('cRAF').value,eg:$('cEG').checked,wk:$('cWK').value,sortBy:$('sortBy').value,per:$('perGroup').value,mode:groupMode}); }
+  proxy:$('proxy').value,dhOp:$('cDHop').value,gmOp:$('cGMop').value,dh:$('cDH').value,gm:$('cGM').value,str:$('cSTR').value,scopeLims:slGet(),raf:$('cRAF').value,eg:$('cEG').checked,wk:$('cWK').value,ssPct:$('ssPct').value,ssMag:$('ssMag').value,sortBy:$('sortBy').value,per:$('perGroup').value,mode:groupMode}); }
 (async function init(){
   const s=await DB.get('settings','s');
   if(s){ $('mTo').value=s.to||''; $('mCc').value=s.cc||''; if(s.subj) $('mSubj').value=s.subj; if(s.intro) $('mIntro').value=s.intro;
-    if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.sortBy) $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
+    if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.ssPct!=null) $('ssPct').value=s.ssPct; if(s.ssMag!=null) $('ssMag').value=s.ssMag; if(s.sortBy) $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
   origins=(await DB.get('settings','origins'))||{};
   limits=(await DB.get('settings','limits'))||{};
   images=Object.fromEntries(await DB.all('images')); for(const [k,v] of Object.entries(images)) measure(k,v);
