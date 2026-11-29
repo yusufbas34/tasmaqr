@@ -742,12 +742,14 @@ function parseSS(wb){
       const pi=hdr.findIndex(h=>h==='sıfır satış %'||h==='sifir satis %'||/^s[ıi]f[ıi]r sat[ıi][şs] ?%/.test(h));
       const mi=hdr.findIndex(h=>/^stoklu ma[ğg]aza/.test(h));
       const ui=hdr.findIndex(h=>/[üu]lke|country/.test(h));
+      const hi=hdr.indexOf('hafta');
       if(pi<0||mi<0) throw new Error('"Sıfır Satış %" veya "Stoklu Mağaza" başlığı bulunamadı ('+n+' sayfası).');
       const out=[]; for(let i=r+1;i<a.length;i++){ const row=a[i]; if(!row) continue; const code=normCode(row[ci]); if(!code) continue;
         let pct=num(typeof row[pi]==='string'?row[pi].replace('%',''):row[pi]); if(pct==null) continue;
         if(typeof row[pi]==='string' && /%/.test(row[pi])) pct/=100; else if(pct>1) pct/=100;   // %30 / 30 / 0,30 hepsi 0,30
         out.push({code,pct,mag:num(row[mi])||0,country:ui>=0?norm(row[ui]):'',idx:i}); }
-      return {sheet:n,rows:out,hasCountry:ui>=0};
+      let week=''; if(hi>=0) for(let i=r+1;i<a.length&&!week;i++){ const v=num((a[i]||[])[hi]); if(v>200000&&v<300000) week=String(Math.round(v)); }
+      return {sheet:n,rows:out,hasCountry:ui>=0,week};
     }
   }
   throw new Error('"Option Kod" başlığı bulunamadı.');
@@ -764,12 +766,12 @@ function applySS(){
 async function loadSS(f){
   if(typeof XLSX==='undefined'){ toast('Excel okuyucu yüklenemedi; internet bağlantısını kontrol et.'); return; }
   $('ssInfo').textContent='Okunuyor…';
-  try{ const wb=readWorkbook(new Uint8Array(await f.arrayBuffer())); const r=parseSS(wb); ssRows=r.rows; ssFile=f.name; applySS(); render(); updateSSInfo(); }
+  try{ const wb=readWorkbook(new Uint8Array(await f.arrayBuffer())); const r=parseSS(wb); ssRows=r.rows; ssFile=f.name; ssWeek=r.week; applySS(); render(); updateSSInfo(); }
   catch(e){ console.error(e); $('ssInfo').innerHTML=`<span class="tag warn">Hata</span> ${esc(e.message)}`; }
 }
-let ssFile='';
+let ssFile='', ssWeek='';
 function updateSSInfo(){ if(!ssRows.length) return; let w=0,ws=0; for(const g of state.groups) for(const o of selectedIn(g)){ w++; if(o.ssN) ws++; }
-  $('ssInfo').innerHTML=`<span class="tag ok">${esc(ssFile)}</span> <span class="muted">${ssRows.length} satır · seçili ${w} optiondan <b>${ws}</b> tanesi sıfır satışta</span>`; }
+  $('ssInfo').innerHTML=`<span class="tag ok">${esc(ssFile)}</span> <span class="muted">${ssRows.length} satır · seçili ${w} optiondan <b>${ws}</b> tanesi sıfır satışta</span>${ssWeek&&state.week&&ssWeek!==String(state.week)?` <span class="tag warn" title="Sıfır satış raporu ile worst dosyası farklı haftalara ait">Rapor haftası ${esc(ssWeek)}, worst haftası ${esc(state.week)}</span>`:''}`; }
 $('dropSS').onclick=()=>$('fileSS').click();
 $('dropSS').onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){e.preventDefault();$('fileSS').click();} };
 $('fileSS').onchange=e=>{ const f=e.target.files[0]; if(f) loadSS(f); e.target.value=''; };
