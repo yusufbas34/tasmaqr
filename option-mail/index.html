@@ -625,13 +625,37 @@ function summaryHTML(forMail){
   // Mailde YD ve TR tabloları alt alta
   return sumTable('YurtDisi',true)+P('&nbsp;')+sumTable('YurtIci',true);
 }
+// Mailin en altındaki şartlar: Worstseller şartları ve Sıfır satış şartları (madde madde)
+function critHTML(){
+  const lt=v=>v==='lt'?'&lt;':'&gt;';
+  const w=[
+    `MAG a göre DH ${lt($('cDHop').value)} %${esc($('cDH').value)}`,
+    `MAG a göre GMROI ${lt($('cGMop').value)} %${esc($('cGM').value)}`,
+    `STR &lt; %${esc($('cSTR').value)}`,
+    ...scopeLimText().split(', ').filter(Boolean),
+    `Raf Ömrü ${$('cRAF').value.trim()!==''?'&gt; '+esc($('cRAF').value):'RafOk'}`,
+    ...($('cEG').checked?['Ürün adında "-EG" olanlar hariç']:[]),
+    ...($('cWK').value.trim()!==''?[`Önceki haftalarda çıkma sayısı &le; ${esc($('cWK').value)}`]:[]),
+    `Ortalama sipariş kontrol: OrtÜst (geçilen sipariş adedi buyer grup ortalamasının üstünde${Object.keys(limits).length?', revize limitlerle':''})`,
+    `${groupMode==='direktor'?'Direktör':'Buyer grup'} başına YD ve TR için en fazla ${esc($('perGroup').value)} option, sıralama: ${esc($('sortBy').selectedOptions[0].textContent)}`,
+  ];
+  const head=(t)=>P(`<b>${t}</b>`,'color:#333;margin-top:6px;');
+  const li=t=>P('• '+t,'color:#555;padding-left:10px;');
+  let h=P('&nbsp;')+head(`Worstseller şartları (Hafta: ${esc(state.week)})`)+w.map(li).join('');
+  if(ssRows.length){
+    const ssl=[`Sıfır Satış % &gt; %${esc($('ssPct').value)}`,`Stoklu Mağaza &gt; ${esc($('ssMag').value)}`,
+      'Sıfır Satış Ülke Sayısı: şartı sağlayan ülkeler (Türkiye hariç)','Sıfır Satış % (Ort.): şartı sağlayan satırların ortalaması'];
+    h+=P('&nbsp;')+head(`Sıfır satış şartları${ssWeek?` (Rapor haftası: ${esc(ssWeek)})`:''}`)+ssl.map(li).join('');
+  }
+  return h;
+}
 // imgSrc: (key, src) => mail için src
 function mailHTML(imgSrc){
   // Giriş metni: her satır ayrı paragraf, [W]/[W+SS] renkli
   let h=$('mIntro').value.split(/\r?\n/).map(line=>{ let t=esc(line)||'&nbsp;';
     t=t.replace('[W+SS]','<b style="color:#c2185b">[W+SS]</b>').replace(/\[W\](?!\+)/,'<b style="color:#3d2cff">[W]</b>');
     return P(t,'font-size:14px;line-height:18px;'); }).join('')+P('&nbsp;');
-  const crit=`<p class="MsoNormal" style="margin:0;${TD}color:#555;"><b>Kriterler</b> · Hafta: ${esc(state.week)} · MAG a göre DH ${$('cDHop').value==='lt'?'&lt;':'&gt;'} %${esc($('cDH').value)}, MAG a göre GMROI ${$('cGMop').value==='lt'?'&lt;':'&gt;'} %${esc($('cGM').value)}, STR &lt; %${esc($('cSTR').value)}${scopeLimText()}, Raf Ömrü ${$('cRAF').value.trim()!==''?'&gt; '+esc($('cRAF').value):'RafOk'}${$('cEG').checked?', -EG hariç':''}${$('cWK').value.trim()!==''?', önceki hafta sayısı &le; '+esc($('cWK').value):''}, Ortalama sipariş OrtÜst${Object.keys(limits).length?' (revize limitlerle)':''}</p>`;
+  const crit=critHTML();
   h+=summaryHTML(true)+P('&nbsp;')+P('&nbsp;');
   for(const g of state.groups){ const sel=selectedIn(g); if(!sel.length) continue;
     const sc=SCOPES.find(s=>s[0]===g.scope); const n=sel.length;
