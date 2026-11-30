@@ -266,7 +266,7 @@ En altta yer alan kriterlere göre worstseller çıkan option listesi ve sıfır
 const COLS = {
   key:0, // ilk sütun (OzelKod1+RenkKod)
   scope:'YurtIci_YurtDisi', ozel:'OzelKod1', renkKod:'RenkKod', urunAd:'UrunAd', renkTanim:'RenkTanim',
-  gmroi:'GMROI', kacMagaza:'Kaç Mağazada', antrepo:'Antrepo Stok', magazaStok:'Mağaza Stok Adet', merkezStok:'Merkez Sevke Hazır Depolar Stok Adet',
+  gmroi:'GMROI', kacMagaza:'Kaç Mağazada', klasman:'UrunKlasmanTanim', antrepo:'Antrepo Stok', magazaStok:'Mağaza Stok Adet', merkezStok:'Merkez Sevke Hazır Depolar Stok Adet',
   sip:'Net Gelen Sipariş Adet', satis7:'Son 7 Gün Satış Adet', kumSatis:'Kümülatif Satış Adet',
   dh:'Ortalma Reyon Devir Hızı', indirim:'Son 7 Gün Gerçekleşen Ortalama İndirim Oranı',
   marj:'Son 7 Gün Brüt Kar Marjı (USD)', magDhRaw:'MAG DH', magDh:'MAG a göre DH', magGmRaw:'MAG GMROI',
@@ -359,7 +359,7 @@ function parseWorkbook(wb){
   [arr,hdrIdx]=res;
   const hdr = arr[hdrIdx].map(norm);
   const idx = {}; for(const [k,name] of Object.entries(COLS)){ if(typeof name==='number'){idx[k]=name;continue;}
-    const i=hdr.indexOf(norm(name)); if(i<0 && !['magDhRaw','magGmRaw','merkezStok','direktor','kontrol','kacMagaza','antrepo'].includes(k)) throw new Error('Sütun bulunamadı: '+name); idx[k]=i; }
+    const i=hdr.indexOf(norm(name)); if(i<0 && !['magDhRaw','magGmRaw','merkezStok','direktor','kontrol','kacMagaza','antrepo','klasman'].includes(k)) throw new Error('Sütun bulunamadı: '+name); idx[k]=i; }
   const rafIdx = hdr.reduce((a,h,i)=>h==='Raf Ömrü'?a.concat(i):a,[]);
   idx.raf = rafIdx[0]; idx.rafFlag = rafIdx[rafIdx.length-1];
   idx.link = hdr.findIndex(h=>/resim|görsel|gorsel|link|url|image|foto/i.test(h));
@@ -367,7 +367,9 @@ function parseWorkbook(wb){
   const rows=[];
   for(let r=hdrIdx+1;r<arr.length;r++){ const a=arr[r]; if(!a) continue;
     const scope=norm(a[idx.scope]); if(scope!=='YurtIci'&&scope!=='YurtDisi') continue;
-    const o={ scope, key:norm(a[idx.key])||(norm(a[idx.ozel])+norm(a[idx.renkKod])), ozel:norm(a[idx.ozel]), renkKod:norm(a[idx.renkKod]),
+    // Aynı option kodu farklı klasmanlarda olabilir (ör. Fenerset tişört + şort): kimlik = kod + klasman
+    const code=norm(a[idx.key])||(norm(a[idx.ozel])+norm(a[idx.renkKod])); const klasman=idx.klasman>=0?norm(a[idx.klasman]):'';
+    const o={ scope, code, klasman, key:klasman?code+'~'+klasman:code, ozel:norm(a[idx.ozel]), renkKod:norm(a[idx.renkKod]),
       urunAd:norm(a[idx.urunAd]), renkTanim:norm(a[idx.renkTanim]), buyer:norm(a[idx.buyer]), direktor:idx.direktor>=0?norm(a[idx.direktor]).replace(/^(0x2a|0|#.*)$/,''):'',
       rafFlag:norm(a[idx.rafFlag]), ortKontrol:norm(a[idx.ortKontrol]), link:'' };
     if(idx.link>=0){ const cell=ws[XLSX.utils.encode_cell({r:r+r0.r,c:idx.link+r0.c})];
@@ -416,7 +418,7 @@ function slSet(o){ for(const id of SL_IDS) if(o[id]!=null) $(id).value=o[id]; }
 function rafOk(o){ const t=$('cRAF').value.trim(); if(t==='') return o.rafFlag==='RafOk'; return o.raf!=null && o.raf>+t; }
 const egExcluded = o => $('cEG').checked && /-EG\b/i.test(o.urunAd||'');
 function weekOk(o){ const t=$('cWK').value.trim(); if(t==='') return true; return weekCount(o)<=+t; }
-const weekCount = o => prevCounts.get(o.scope+'|'+o.key)||0;
+const weekCount = o => (prevCounts.get(o.scope+'|'+o.key)||0) + (prevCounts.get('old|'+o.scope+'|'+(o.code||o.key))||0);
 const wkTag = o => { const n=weekCount(o); return n?` <span class="wk" title="Önceki ${n} kayıtlı haftada seçildi">(${n})</span>`:''; };
 const wkTagMail = o => { const n=weekCount(o); return n?` <span style="color:#e0234e;font-weight:bold;">(${n})</span>`:''; };
 function eligible(o){
@@ -494,7 +496,7 @@ function googleLink(o){ return 'https://www.google.com/search?tbm=isch&q='+encod
 
 function cardEl(o){
   const el=document.createElement('div'); el.className='card';
-  el.innerHTML=`<div class="t${o.ssHit?' wss':''}">${o.ssHit?'[W+SS]':'[W]'} ${esc(o.ozel)}-${esc(o.urunAd)} - ${esc(o.renkTanim)} -${esc(o.renkKod)}${wkTag(o)}
+  el.innerHTML=`<div class="t${o.ssHit?' wss':''}">${o.ssHit?'[W+SS]':'[W]'} ${esc(o.ozel)}-${esc(o.urunAd)} - ${esc(o.renkTanim)} -${esc(o.renkKod)}${wkTag(o)}${o.multiKl?`<div class="small" style="font-weight:500">${esc(o.klasman)}</div>`:''}
 </div>
     <div class="imgslot" tabindex="0" data-key="${esc(o.key)}" aria-label="Ürün görseli: yapıştır veya sürükle"></div>
     <table class="mt"><tbody>${metricsFor(selectedIn(state.groups.find(g=>g.scope===o.scope&&g.list.includes(o))||{list:[o]})).map(m=>{ const [l,k,t]=mOf(m,o); return `<tr><td>${esc(l)}</td><td>${fmt(o[k],t)}</td></tr>`; }).join('')}</tbody></table>`;
@@ -708,7 +710,7 @@ function mailHTML(imgSrc){
     const sc=SCOPES.find(s=>s[0]===g.scope); const n=sel.length;
     h+=`<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin-bottom:18px;">`;
     h+=`<tr><td colspan="${n*2}" style="${B}background:#3d2cff;padding:4px;">${P(esc(sc[2])+' / '+esc(g.buyer),'font-size:13px;line-height:16px;text-align:center;font-weight:bold;color:#ffffff;')}</td></tr>`;
-    h+=`<tr>${sel.map(o=>`<td colspan="2" style="${B}padding:2px 4px;width:260px;background:${o.ssHit?'#ffe3ea':'#eeecff'};">${P(`${o.ssHit?'[W+SS]':'[W]'} ${esc(o.ozel)}-${esc(o.urunAd)} - ${esc(o.renkTanim)} -${esc(o.renkKod)}${wkTagMail(o)}`,'text-align:center;color:'+(o.ssHit?'#c2185b':'#3d2cff')+';font-weight:bold;')}</td>`).join('')}</tr>`;
+    h+=`<tr>${sel.map(o=>`<td colspan="2" style="${B}padding:2px 4px;width:260px;background:${o.ssHit?'#ffe3ea':'#eeecff'};">${P(`${o.ssHit?'[W+SS]':'[W]'} ${esc(o.ozel)}-${esc(o.urunAd)} - ${esc(o.renkTanim)} -${esc(o.renkKod)}${wkTagMail(o)}${o.multiKl?'<br><span style="font-weight:normal">'+esc(o.klasman)+'</span>':''}`,'text-align:center;color:'+(o.ssHit?'#c2185b':'#3d2cff')+';font-weight:bold;')}</td>`).join('')}</tr>`;
     h+=`<tr>${sel.map(o=>{ const s=images[o.key]; const src=s?imgSrc(o.key,s):'';
       const [w,hh]=imgSize(o.key);
       return `<td colspan="2" valign="middle" style="${B}padding:3px;">${P(src?`<img src="${esc(src)}" width="${w}" height="${hh}" style="width:${w}px;height:${hh}px;border:0;" alt="${esc(o.urunAd)}">`:'RESİM','text-align:center;line-height:normal;mso-line-height-rule:at-least;')}</td>`; }).join('')}</tr>`;
@@ -779,7 +781,7 @@ async function saveWeek(silent){
 async function loadPrevKeys(){
   prevCounts=new Map(); const all=(await DB.all('weeks')).map(x=>x[1]);
   for(const w of all){ if(!(String(w.week)<String(state.week))) continue;  // yalnızca bu haftadan önceki haftalar
-    const seen=new Set(w.rows.map(o=>o.scope+'|'+o.key)); for(const k of seen) prevCounts.set(k,(prevCounts.get(k)||0)+1); }
+    const seen=new Set(w.rows.map(o=>o.code?o.scope+'|'+o.key:'old|'+o.scope+'|'+o.key)); for(const k of seen) prevCounts.set(k,(prevCounts.get(k)||0)+1); }
 }
 async function renderHistory(){
   const all=(await DB.all('weeks')).map(x=>x[1]).sort((a,b)=>b.week.localeCompare(a.week));
@@ -841,7 +843,7 @@ function applySS(){
   if(!ssRows.length) return;
   const pT=(+$('ssPct').value||0)/100, mT=+$('ssMag').value||0; const by=new Map();
   for(const r of ssRows){ if(!(r.pct>pT && r.mag>mT)) continue; if(!by.has(r.code)) by.set(r.code,[]); by.get(r.code).push(r); }
-  for(const o of state.rows){ const list=by.get(normCode(o.key))||by.get(normCode(o.ozel+o.renkKod));
+  for(const o of state.rows){ const list=by.get(normCode(o.code||o.key))||by.get(normCode(o.ozel+o.renkKod));
     if(list&&list.length){ o.ssHit=true;
       // Ülke sayısına Türkiye dahil edilmez (oran ve [W+SS] bilgisi tüm satırlardan)
       o.ssN=new Set(list.filter(r=>!isTurkey(r.country)).map(r=>r.country||('#'+r.idx))).size;
@@ -875,6 +877,11 @@ async function loadFile(f){
     const wk=findWeek(wb)||isoWeekId();
     state={ week:wk, fileName:f.name, rows, groups:[], selected:new Set(), readOnly:false };
     $('week').value=wk;
+    const codeCount={}; for(const o of rows) codeCount[o.code]=(codeCount[o.code]||0)+1;
+    const klByCode={}; for(const o of rows){ (klByCode[o.code]=klByCode[o.code]||new Set()).add(o.klasman); }
+    for(const o of rows) o.multiKl = klByCode[o.code].size>1;   // aynı kod birden çok klasmanda: kartta klasman da yazılır
+    for(const o of rows) if(o.key!==o.code && !images[o.key] && images[o.code] && codeCount[o.code]<=2){   // <=2: aynı kod YD+TR
+      const same=rows.filter(r=>r.code===o.code); if(new Set(same.map(r=>r.klasman)).size===1){ images[o.key]=images[o.code]; DB.put('images',o.key,images[o.code]); measure(o.key,images[o.key]); } }
     applySS(); await loadPrevKeys(); buildGroups(); render(); updateSSInfo(); if(!$("limitsPanel").hidden) renderLimits();
     const n=state.groups.reduce((a,g)=>a+g.list.length,0);
     findAll();
