@@ -151,14 +151,24 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
           <span class="chip">Ortama sipariş kontrol = OrtÜst <button type="button" id="btnLimits" style="padding:1px 8px;font-size:11px">Limitleri düzenle</button></span>
         </div>
         <div class="row">
-          <label class="f">Sıralama (ilk 3 seçilir)
+          <label class="f">Sıralama (ilk N seçilir)
             <select id="sortBy">
-              <option value="gmroi">GMROI (Son 7 Gün) ↓</option>
-              <option value="magGm">MAG a göre GMROI ↓</option>
-              <option value="magDh">MAG a göre DH ↓</option>
-              <option value="dh">Ortalma Reyon Devir Hızı ↓</option>
-              <option value="sip">Geçilen Sipariş Adet ↓</option>
-              <option value="satis7">Son 7 Gün Satış Adet ↓</option>
+              <optgroup label="En düşükten (worst önce)">
+              <option value="gmroi_asc" selected>GMROI (Son 7 Gün) ↑ en düşük</option>
+              <option value="magGm_asc">MAG a göre GMROI ↑ en düşük</option>
+              <option value="magDh_asc">MAG a göre DH ↑ en düşük</option>
+              <option value="dh_asc">Ortalma Reyon Devir Hızı ↑ en düşük</option>
+              <option value="sip_asc">Geçilen Sipariş Adet ↑ en düşük</option>
+              <option value="satis7_asc">Son 7 Gün Satış Adet ↑ en düşük</option>
+              </optgroup>
+              <optgroup label="En yüksekten">
+              <option value="gmroi">GMROI (Son 7 Gün) ↓ en yüksek</option>
+              <option value="magGm">MAG a göre GMROI ↓ en yüksek</option>
+              <option value="magDh">MAG a göre DH ↓ en yüksek</option>
+              <option value="dh">Ortalma Reyon Devir Hızı ↓ en yüksek</option>
+              <option value="sip">Geçilen Sipariş Adet ↓ en yüksek</option>
+              <option value="satis7">Son 7 Gün Satış Adet ↓ en yüksek</option>
+              </optgroup>
             </select>
           </label>
           <div class="f">Gruplama
@@ -427,14 +437,16 @@ function setMode(m){ groupMode=m; $('modeBuyer').classList.toggle('on',m==='buye
   $('perLbl').firstChild.textContent = m==='direktor' ? 'Direktör başına ' : 'Buyer grup başına ';
   if(state.rows.length){ if(m==='direktor' && !state.rows.some(o=>o.direktor)) toast('Bu dosyada Direktör sütunu yok'); buildGroups(); render(); if(!state.readOnly) findAll(); } }
 function buildGroups(){
-  const sortKey=$('sortBy').value; const per=Math.max(1,+$('perGroup').value||3);
+  const [sortKey,dir]=$('sortBy').value.split('_');  // "_asc" = en düşükten
+  const per=Math.max(1,+$('perGroup').value||3);
   const by=new Map();
   for(const o of state.rows){ if(!state.readOnly && !eligible(o)) continue;
     if(!gv(o)) continue; const k=o.scope+'|'+gv(o); if(!by.has(k)) by.set(k,[]); by.get(k).push(o); }
   const order=[]; for(const o of state.rows){ const v=gv(o); if(v && !order.includes(v)) order.push(v); }
   const groups=[];
   for(const [scope] of SCOPES){ for(const b of order){ const list=by.get(scope+'|'+b); if(!list) continue;
-    list.sort((x,y)=>(y[sortKey]??-Infinity)-(x[sortKey]??-Infinity));
+    if(dir==='asc') list.sort((x,y)=>(x[sortKey]??Infinity)-(y[sortKey]??Infinity));
+    else list.sort((x,y)=>(y[sortKey]??-Infinity)-(x[sortKey]??-Infinity));
     groups.push({scope,buyer:b,list}); } }
   state.groups=groups;
   if(!state.readOnly){ state.selected=new Set(); for(const g of groups) g.list.slice(0,per).forEach(o=>state.selected.add(o.scope+'|'+o.key)); }
@@ -895,7 +907,7 @@ async function saveSettings(){ await DB.put('settings','s',{to:$('mTo').value,cc
 (async function init(){
   const s=await DB.get('settings','s');
   if(s){ $('mTo').value=s.to||''; $('mCc').value=s.cc||''; if(s.subj) $('mSubj').value=s.subj; if(s.intro && !/^Merhaba, bu haftanın şartlara uyan option/.test(s.intro)) $('mIntro').value=s.intro;
-    if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.ssPct!=null) $('ssPct').value=s.ssPct; if(s.ssMag!=null) $('ssMag').value=s.ssMag; if(s.sortBy) $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
+    if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.ssPct!=null) $('ssPct').value=s.ssPct; if(s.ssMag!=null) $('ssMag').value=s.ssMag; if(s.sortBy && s.sortBy!=='gmroi') $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
   origins=(await DB.get('settings','origins'))||{};
   limits=(await DB.get('settings','limits'))||{};
   images=Object.fromEntries(await DB.all('images')); for(const [k,v] of Object.entries(images)) measure(k,v);
