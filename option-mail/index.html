@@ -571,12 +571,14 @@ const embedQ=[]; let embedRunning=0;
 function embedLater(key,url){ embedQ.push([key,url]); while(embedRunning<4 && embedQ.length) runEmbed(); }
 async function runEmbed(){ embedRunning++; try{ while(embedQ.length){ const [k,u]=embedQ.shift(); if(images[k]!==u) continue;
   const d=await toEmbedded(u); if(d && images[k]===u){
-    if(isNoPhoto(d)){ delete images[k]; DB.del('images',k); const o=state.rows.find(r=>r.key===k); if(o) document.querySelectorAll(`.imgslot[data-key="${CSS.escape(k)}"]`).forEach(sl=>fillSlot(sl,o)); continue; }
+    if(isNoPhoto(d)){ delete images[k]; DB.del('images',k); origins[k]='__nophoto__'; DB.put('settings','origins',origins); const o=state.rows.find(r=>r.key===k); if(o) document.querySelectorAll(`.imgslot[data-key="${CSS.escape(k)}"]`).forEach(sl=>fillSlot(sl,o)); continue; }
     images[k]=d; DB.put('images',k,d); measure(k,d); } } } finally { embedRunning--; if(!embedRunning && !embedQ.length) checkPlaceholders(); } }
 // LCW CDN, resmi olmayan ürünlerde gri "fotoğraf yok" görseli döndürüyor. Aynı görsel birden fazla farklı
 // optionda çıkıyorsa bu o görseldir: kaldırılır, ürün kodu LCW'de aranır, bulunamazsa kutu boş bırakılır.
 let noPhoto=new Set();  // bu görsellerin içeriği (tekrar gelirse direkt elenir)
-async function checkPlaceholders(){
+let checking=false;
+async function checkPlaceholders(){ if(checking) return; checking=true; try{ await checkPlaceholders0(); } finally { checking=false; } }
+async function checkPlaceholders0(){
   const by=new Map(); for(const [k,v] of Object.entries(images)) if(v && v.startsWith('data:')){ if(!by.has(v)) by.set(v,[]); by.get(v).push(k); }
   const bad=[]; for(const [v,keys] of by) if(keys.length>=2 || noPhoto.has(v)){ noPhoto.add(v); bad.push(...keys); }
   if(!bad.length) return;
@@ -588,7 +590,8 @@ async function checkPlaceholders(){
     if(await resolveImage(o,lcwLink(o)) && !isNoPhoto(images[k])) fixed++; else { delete images[k]; DB.del('images',k); }
     document.querySelectorAll(`.imgslot[data-key="${CSS.escape(k)}"]`).forEach(sl=>fillSlot(sl,o)); }
   DB.put('settings','origins',origins);
-  $('imgStatus').textContent=`${bad.length} optionda LCW "fotoğraf yok" görseli geldi; ${fixed} tanesi LCW aramasından bulundu.`+(bad.length>fixed?' Kalanlar için kartta "LCW\'de ara" ile resmi bulup karta sürükle.':'');
+  const miss=new Set(); for(const g of state.groups) for(const o of selectedIn(g)) if(!images[o.key]) miss.add(o.key);
+  $('imgStatus').textContent=miss.size?`${miss.size} optionun LCW'de resmi yok (gri "fotoğraf yok" görseli geliyordu)${fixed?`; ${fixed} tanesi LCW aramasından bulundu`:''}. Kartta "LCW'de ara" ile bulup karta sürükleyebilir ya da "Yenile" ile tekrar deneyebilirsin.`:`Resimler tamam${fixed?` (${fixed} tanesi LCW aramasından bulundu)`:''}.`;
 }
 let noPhotoTails=[];
 const isNoPhoto = v => !!v && (noPhoto.has(v) || (v.startsWith('data:') && noPhotoTails.includes(v.slice(-200))));
