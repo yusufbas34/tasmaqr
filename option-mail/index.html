@@ -221,7 +221,8 @@ En altta yer alan kriterlere göre worstseller çıkan option listesi ve sıfır
   <section class="panel">
     <div class="row" style="justify-content:space-between">
       <h2>Resimler</h2>
-      <button id="btnFind" class="primary" disabled>Resimleri linkten bul</button>
+      <div class="row"><button id="btnClearImg" title="Kayıtlı tüm resimleri siler ve linklerden yeniden yükler">Resimleri sıfırla</button>
+      <button id="btnFind" class="primary" disabled>Resimleri linkten bul</button></div>
     </div>
     <div class="small muted" style="margin:6px 0 10px">Excel'de resim/link sütunu varsa (başlığında "Resim", "Görsel", "Link" ya da "URL" geçen) o link kullanılır; yoksa ürün kodu lcw.com'da aranır. Kartta "URL gir" alanına ürün sayfası linkini ya da resim linkini de yapıştırabilirsin.</div>
     <div class="row">
@@ -506,8 +507,9 @@ function cardEl(o){
 }
 function fillSlot(slot,o){
   const src=images[o.key];
-  if(src){ slot.innerHTML=`<img alt="${esc(o.urunAd)}" src="${esc(src)}"><div class="acts"><button data-a="del" title="Görseli kaldır">Kaldır</button></div>`;
-    slot.querySelector('[data-a=del]').onclick=async()=>{ delete images[o.key]; await DB.del('images',o.key); fillSlot(slot,o); }; }
+  if(src){ slot.innerHTML=`<img alt="${esc(o.urunAd)}" src="${esc(src)}"><div class="acts"><button data-a="re" title="Resmi yeniden bul">Yenile</button><button data-a="del" title="Görseli kaldır">Kaldır</button></div>`;
+    slot.querySelector('[data-a=del]').onclick=async()=>{ delete images[o.key]; await DB.del('images',o.key); fillSlot(slot,o); };
+    slot.querySelector('[data-a=re]').onclick=()=>refreshImage(o); }
   else slot.innerHTML=`<strong class="small">RESİM</strong>
      <div class="row" style="justify-content:center"><a class="btn small" href="${lcwLink(o)}" target="_blank" rel="noopener">LCW'de ara</a>
      ${o.link?`<a class="btn small" href="${esc(o.link)}" target="_blank" rel="noopener">Link</a>`:`<a class="btn small" href="${googleLink(o)}" target="_blank" rel="noopener">Google görsel</a>`}</div>
@@ -519,9 +521,17 @@ function fillSlot(slot,o){
     inp.onkeydown=async e=>{ if(e.key!=='Enter') return; const u=inp.value.trim(); if(!/^https?:\/\//.test(u)) return;
       inp.disabled=true; const ok=await resolveImage(o,u); inp.disabled=false; toast(ok?'Görsel eklendi':'Bu linkten resim okunamadı. Resmin kendisine sağ tık → "Resim adresini kopyala" ile dene.'); }; }
 }
+async function refreshImage(o){
+  delete images[o.key]; await DB.del('images',o.key); delete origins[o.key]; DB.put('settings','origins',origins);
+  document.querySelectorAll(`.imgslot[data-key="${CSS.escape(o.key)}"]`).forEach(sl=>{ sl.innerHTML='<span class="small muted">Aranıyor…</span>'; });
+  let ok=await resolveImage(o); if(!ok && o.link) ok=await resolveImage(o,lcwLink(o));
+  if(!ok) document.querySelectorAll(`.imgslot[data-key="${CSS.escape(o.key)}"]`).forEach(sl=>fillSlot(sl,o));
+  toast(ok?'Resim yenilendi':'Resim bulunamadı; "LCW\'de ara" ile bulup karta sürükleyebilirsin.');
+}
 function setActive(slot){ document.querySelectorAll('.imgslot.active').forEach(s=>s.classList.remove('active')); slot.classList.add('active'); activeSlot=slot; }
 
-async function setImage(key,src,silent){ images[key]=src; measure(key,src); await DB.put('images',key,src);
+async function setImage(key,src,silent){ if(isNoPhoto(src)) return;
+  images[key]=src; measure(key,src); await DB.put('images',key,src);
   document.querySelectorAll(`.imgslot[data-key="${CSS.escape(key)}"]`).forEach(s=>{ const o=state.rows.find(r=>r.key===key); if(o) fillSlot(s,o); });
   if(!silent) toast('Görsel eklendi'); }
 
@@ -560,7 +570,28 @@ const imgLoads = u => new Promise(res=>{ const i=new Image(); const t=setTimeout
 const embedQ=[]; let embedRunning=0;
 function embedLater(key,url){ embedQ.push([key,url]); while(embedRunning<4 && embedQ.length) runEmbed(); }
 async function runEmbed(){ embedRunning++; try{ while(embedQ.length){ const [k,u]=embedQ.shift(); if(images[k]!==u) continue;
-  const d=await toEmbedded(u); if(d && images[k]===u){ images[k]=d; DB.put('images',k,d); measure(k,d); } } } finally { embedRunning--; } }
+  const d=await toEmbedded(u); if(d && images[k]===u){
+    if(isNoPhoto(d)){ delete images[k]; DB.del('images',k); const o=state.rows.find(r=>r.key===k); if(o) document.querySelectorAll(`.imgslot[data-key="${CSS.escape(k)}"]`).forEach(sl=>fillSlot(sl,o)); continue; }
+    images[k]=d; DB.put('images',k,d); measure(k,d); } } } finally { embedRunning--; if(!embedRunning && !embedQ.length) checkPlaceholders(); } }
+// LCW CDN, resmi olmayan ürünlerde gri "fotoğraf yok" görseli döndürüyor. Aynı görsel birden fazla farklı
+// optionda çıkıyorsa bu o görseldir: kaldırılır, ürün kodu LCW'de aranır, bulunamazsa kutu boş bırakılır.
+let noPhoto=new Set();  // bu görsellerin içeriği (tekrar gelirse direkt elenir)
+async function checkPlaceholders(){
+  const by=new Map(); for(const [k,v] of Object.entries(images)) if(v && v.startsWith('data:')){ if(!by.has(v)) by.set(v,[]); by.get(v).push(k); }
+  const bad=[]; for(const [v,keys] of by) if(keys.length>=2 || noPhoto.has(v)){ noPhoto.add(v); bad.push(...keys); }
+  if(!bad.length) return;
+  DB.put('settings','noPhoto',[...noPhoto].map(v=>v.slice(-200)));
+  let fixed=0;
+  for(const k of bad){ const again=origins[k]==='__nophoto__'; delete images[k]; await DB.del('images',k); origins[k]='__nophoto__';
+    const o=state.rows.find(r=>r.key===k); if(!o) continue;
+    if(again){ document.querySelectorAll(`.imgslot[data-key="${CSS.escape(k)}"]`).forEach(sl=>fillSlot(sl,o)); continue; }  // aramadan da gelmedi: boş bırak
+    if(await resolveImage(o,lcwLink(o)) && !isNoPhoto(images[k])) fixed++; else { delete images[k]; DB.del('images',k); }
+    document.querySelectorAll(`.imgslot[data-key="${CSS.escape(k)}"]`).forEach(sl=>fillSlot(sl,o)); }
+  DB.put('settings','origins',origins);
+  $('imgStatus').textContent=`${bad.length} optionda LCW "fotoğraf yok" görseli geldi; ${fixed} tanesi LCW aramasından bulundu.`+(bad.length>fixed?' Kalanlar için kartta "LCW\'de ara" ile resmi bulup karta sürükle.':'');
+}
+let noPhotoTails=[];
+const isNoPhoto = v => !!v && (noPhoto.has(v) || (v.startsWith('data:') && noPhotoTails.includes(v.slice(-200))));
 let origins={};  // key -> resmin alındığı link (Excel linki değişirse resim yenilenir)
 async function storeFound(o,url){
   const r=await storeFound0(o,url); if(r && url===o.link){ origins[o.key]=url; DB.put('settings','origins',origins); } return r; }
@@ -572,13 +603,14 @@ async function storeFound0(o,url){
   return false;
 }
 async function findAll(){
-  const list=[]; for(const g of state.groups) for(const o of selectedIn(g)) if(!images[o.key] || (o.link && origins[o.key]!==o.link)) list.push(o);
+  const list=[]; for(const g of state.groups) for(const o of selectedIn(g)) if(!images[o.key] ? origins[o.key]!=='__nophoto__' : (o.link && origins[o.key]!==o.link && origins[o.key]!=='__nophoto__')) list.push(o);
   const st=$('imgStatus');
-  if(!list.length){ st.textContent='Seçili tüm optionların resmi var.'; return; }
+  const noImg=new Set(); for(const g of state.groups) for(const o of selectedIn(g)) if(!images[o.key]) noImg.add(o.key);
+  if(!list.length){ st.textContent=noImg.size?`${noImg.size} optionun LCW'de resmi yok (gri "fotoğraf yok" görseli geliyordu). Kartta "LCW'de ara" ile bulup karta sürükleyebilir ya da "Yenile" ile tekrar deneyebilirsin.`:'Seçili tüm optionların resmi var.'; checkPlaceholders(); return; }
   $('btnFind').disabled=true; let ok=0, done=0, next=0;
   const worker=async()=>{ while(next<list.length){ const o=list[next++]; if(await resolveImage(o)) ok++; done++; st.textContent=`Resimler yükleniyor ${done}/${list.length}`; } };
   await Promise.all(Array.from({length:Math.min(8,list.length)},worker));  // 8 resim aynı anda
-  $('btnFind').disabled=false;
+  $('btnFind').disabled=false; setTimeout(()=>{ if(!embedRunning&&!embedQ.length) checkPlaceholders(); },0);
   st.textContent=`${ok}/${list.length} resim bulundu.`+(ok<list.length?' Bulunamayanlar için kartta "LCW\'de ara" ile sayfayı aç, resmi karta sürükle ya da linkini "URL gir" alanına yapıştır.':'');
 }
 
@@ -698,6 +730,7 @@ async function toEmbedded(src){
   if(px) tries.push(px.includes('{url}')?px.replace('{url}',encodeURIComponent(src)):px+encodeURIComponent(src));
   for(const u of tries){ try{ const c=new AbortController(); const t=setTimeout(()=>c.abort(),15000);
     const r=await fetch(u,{signal:c.signal}); clearTimeout(t); if(!r.ok) continue;
+    if(r.redirected && /no[-_]?image|no[-_]?photo|placeholder|default/i.test(r.url)) return null;  // CDN "resim yok" görseline yönlendirdi
     const b=await r.blob(); if(!/^image\//.test(b.type) && b.size<2000) continue;
     return await blobToDataURL(b.type.startsWith('image/')?b:new Blob([b],{type:'image/jpeg'})); }catch(e){} }
   return null;
@@ -889,6 +922,11 @@ $('btnCopy').onclick=async()=>{
 $('btnSave').onclick=()=>saveWeek(false);
 $('btnSave2').onclick=()=>saveWeek(false);
 $('btnFind').onclick=findAll;
+$('btnClearImg').onclick=async e=>{ const b=e.currentTarget;
+  if(!b.dataset.armed){ b.dataset.armed=1; b.textContent='Emin misin? Tekrar tıkla'; setTimeout(()=>{ delete b.dataset.armed; b.textContent='Resimleri sıfırla'; },3000); return; }
+  delete b.dataset.armed; b.textContent='Resimleri sıfırla';
+  for(const k of Object.keys(images)) await DB.del('images',k); images={}; origins={}; noPhoto=new Set(); noPhotoTails=[];
+  DB.put('settings','origins',origins); DB.put('settings','noPhoto',[]); render(); findAll(); toast('Resimler sıfırlandı, yeniden yükleniyor'); };
 $('btnLimits').onclick=()=>{ const p=$('limitsPanel'); p.hidden=!p.hidden; if(!p.hidden){ renderLimits(); p.scrollIntoView({behavior:'smooth',block:'start'}); } };
 $('btnLimClose').onclick=()=>{ $('limitsPanel').hidden=true; };
 $('btnLimReset').onclick=()=>{ limits={}; DB.put('settings','limits',limits); if(state.rows.length && !state.readOnly){ buildGroups(); render(); } renderLimits(); toast('Limitler Excel değerlerine döndü'); };
@@ -909,6 +947,7 @@ async function saveSettings(){ await DB.put('settings','s',{to:$('mTo').value,cc
   if(s){ $('mTo').value=s.to||''; $('mCc').value=s.cc||''; if(s.subj) $('mSubj').value=s.subj; if(s.intro && !/^Merhaba, bu haftanın şartlara uyan option/.test(s.intro)) $('mIntro').value=s.intro;
     if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.ssPct!=null) $('ssPct').value=s.ssPct; if(s.ssMag!=null) $('ssMag').value=s.ssMag; if(s.sortBy && s.sortBy!=='gmroi') $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
   origins=(await DB.get('settings','origins'))||{};
+  noPhotoTails=(await DB.get('settings','noPhoto'))||[];
   limits=(await DB.get('settings','limits'))||{};
   images=Object.fromEntries(await DB.all('images')); for(const [k,v] of Object.entries(images)) measure(k,v);
   $('week').value=isoWeekId(); state.week=$('week').value;
