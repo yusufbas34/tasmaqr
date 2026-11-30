@@ -472,7 +472,7 @@ function render(){
       <div class="cards"></div>`;
     const cards=sec.querySelector('.cards');
     for(const o of sel) cards.appendChild(cardEl(o));
-    if(!state.readOnly){
+    if(!state.readOnly || state.hasCands){
       const d=document.createElement('details'); d.className='cand';
       d.innerHTML=`<summary>Uygun optionlar (${g.list.length}) — seçimi değiştir</summary><div class="scroll"><table><thead><tr>
         <th></th><th>OzelKod1</th><th>UrunAd</th><th>RenkKod</th><th>RenkTanim</th><th>GMROI</th><th>Devir Hızı</th><th>MAG a göre DH</th><th>MAG a göre GMROI</th><th>STR</th><th>Sipariş</th></tr></thead><tbody>
@@ -770,7 +770,9 @@ async function saveWeek(silent){
   if(!state.week){ toast('Önce hafta gir'); return; }
   const sel=[]; for(const g of state.groups) for(const o of selectedIn(g)) sel.push(o);
   await DB.put('weeks',state.week,{ week:state.week, savedAt:new Date().toISOString(), fileName:state.fileName, sortBy:$('sortBy').value, mode:groupMode, limits:{...limits},
-    criteria:{dhOp:$('cDHop').value,gmOp:$('cGMop').value,dh:$('cDH').value,gm:$('cGM').value,str:$('cSTR').value,scopeLims:slGet(),raf:$('cRAF').value,eg:$('cEG').checked,wk:$('cWK').value}, eligibleCount:state.groups.reduce((a,g)=>a+g.list.length,0), rows:sel });
+    criteria:{dhOp:$('cDHop').value,gmOp:$('cGMop').value,dh:$('cDH').value,gm:$('cGM').value,str:$('cSTR').value,scopeLims:slGet(),raf:$('cRAF').value,eg:$('cEG').checked,wk:$('cWK').value}, eligibleCount:state.groups.reduce((a,g)=>a+g.list.length,0), rows:sel,
+    // tüm uygun optionlar da saklanır: hafta tekrar açıldığında "Uygun optionlar" listesinden seçim değiştirilebilsin
+    cands:[...new Set(state.groups.flatMap(g=>g.list))] });
   if(!silent) toast(state.week+' haftası kaydedildi ('+sel.length+' option)');
   await renderHistory();
 }
@@ -792,8 +794,8 @@ async function renderHistory(){
 }
 async function openWeek(week){
   const w=await DB.get('weeks',week); if(!w) return;
-  state={ week:w.week, fileName:w.fileName, rows:w.rows, groups:[], selected:new Set(w.rows.map(selKey)), readOnly:true };
-  $('week').value=w.week; $('fileInfo').innerHTML=`<span class="tag">Kayıttan açıldı: ${esc(w.week)}</span>`;
+  state={ week:w.week, fileName:w.fileName, rows:w.cands||w.rows, groups:[], selected:new Set(w.rows.map(selKey)), readOnly:true, hasCands:!!w.cands };
+  $('week').value=w.week; $('fileInfo').innerHTML=`<span class="tag">Kayıttan açıldı: ${esc(w.week)}</span> <span class="muted small">${w.cands?'Uygun optionlar listesinden seçimi değiştirip "Haftayı Kaydet" ile güncelleyebilirsin.':'Bu kayıt eski sürümle yapıldığı için uygun optionlar listesi yok; Excel\'i yükleyip tekrar kaydedersen gelir.'}</span>`;
   if(w.mode) setMode(w.mode);
   await loadPrevKeys(); buildGroups(); render(); window.scrollTo({top:0,behavior:'smooth'}); toast(w.week+' haftası açıldı');
 }
