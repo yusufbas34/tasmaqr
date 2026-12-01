@@ -177,6 +177,12 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
           <label class="f" id="perLbl">Buyer grup başına
             <input id="perGroup" type="number" min="1" max="10" value="3">
           </label>
+          <label class="f" title="Bu Merch Alt Grup kodlarındaki optionlar direktör/buyer grubuna dahil edilmez; YD ve TR için ayrı, genel bir grup olarak seçilir. Birden fazla kod için virgülle ayır.">Genel seçilecek alt grup
+            <input id="genelKod" type="text" value="BUCF" style="width:110px">
+          </label>
+          <label class="f">Genel grupta adet
+            <input id="perGenel" type="number" min="1" max="10" value="3">
+          </label>
         </div>
       </div>
     </div>
@@ -266,7 +272,7 @@ En altta yer alan kriterlere göre worstseller çıkan option listesi ve sıfır
 const COLS = {
   key:0, // ilk sütun (OzelKod1+RenkKod)
   scope:'YurtIci_YurtDisi', ozel:'OzelKod1', renkKod:'RenkKod', urunAd:'UrunAd', renkTanim:'RenkTanim',
-  gmroi:'GMROI', kacMagaza:'Kaç Mağazada', klasman:'UrunKlasmanTanim', antrepo:'Antrepo Stok', magazaStok:'Mağaza Stok Adet', merkezStok:'Merkez Sevke Hazır Depolar Stok Adet',
+  gmroi:'GMROI', kacMagaza:'Kaç Mağazada', altGrup:'MerchAltGrupKod', klasman:'UrunKlasmanTanim', antrepo:'Antrepo Stok', magazaStok:'Mağaza Stok Adet', merkezStok:'Merkez Sevke Hazır Depolar Stok Adet',
   sip:'Net Gelen Sipariş Adet', satis7:'Son 7 Gün Satış Adet', kumSatis:'Kümülatif Satış Adet',
   dh:'Ortalma Reyon Devir Hızı', indirim:'Son 7 Gün Gerçekleşen Ortalama İndirim Oranı',
   marj:'Son 7 Gün Brüt Kar Marjı (USD)', magDhRaw:'MAG DH', magDh:'MAG a göre DH', magGmRaw:'MAG GMROI',
@@ -359,7 +365,7 @@ function parseWorkbook(wb){
   [arr,hdrIdx]=res;
   const hdr = arr[hdrIdx].map(norm);
   const idx = {}; for(const [k,name] of Object.entries(COLS)){ if(typeof name==='number'){idx[k]=name;continue;}
-    const i=hdr.indexOf(norm(name)); if(i<0 && !['magDhRaw','magGmRaw','merkezStok','direktor','kontrol','kacMagaza','antrepo','klasman'].includes(k)) throw new Error('Sütun bulunamadı: '+name); idx[k]=i; }
+    const i=hdr.indexOf(norm(name)); if(i<0 && !['magDhRaw','magGmRaw','merkezStok','direktor','kontrol','kacMagaza','antrepo','klasman','altGrup'].includes(k)) throw new Error('Sütun bulunamadı: '+name); idx[k]=i; }
   const rafIdx = hdr.reduce((a,h,i)=>h==='Raf Ömrü'?a.concat(i):a,[]);
   idx.raf = rafIdx[0]; idx.rafFlag = rafIdx[rafIdx.length-1];
   idx.link = hdr.findIndex(h=>/resim|görsel|gorsel|link|url|image|foto/i.test(h));
@@ -369,7 +375,7 @@ function parseWorkbook(wb){
     const scope=norm(a[idx.scope]); if(scope!=='YurtIci'&&scope!=='YurtDisi') continue;
     // Aynı option kodu farklı klasmanlarda olabilir (ör. Fenerset tişört + şort): kimlik = kod + klasman
     const code=norm(a[idx.key])||(norm(a[idx.ozel])+norm(a[idx.renkKod])); const klasman=idx.klasman>=0?norm(a[idx.klasman]):'';
-    const o={ scope, code, klasman, key:klasman?code+'~'+klasman:code, ozel:norm(a[idx.ozel]), renkKod:norm(a[idx.renkKod]),
+    const o={ scope, code, klasman, altGrup:idx.altGrup>=0?norm(a[idx.altGrup]).toUpperCase():'', key:klasman?code+'~'+klasman:code, ozel:norm(a[idx.ozel]), renkKod:norm(a[idx.renkKod]),
       urunAd:norm(a[idx.urunAd]), renkTanim:norm(a[idx.renkTanim]), buyer:norm(a[idx.buyer]), direktor:idx.direktor>=0?norm(a[idx.direktor]).replace(/^(0x2a|0|#.*)$/,''):'',
       rafFlag:norm(a[idx.rafFlag]), ortKontrol:norm(a[idx.ortKontrol]), link:'' };
     if(idx.link>=0){ const cell=ws[XLSX.utils.encode_cell({r:r+r0.r,c:idx.link+r0.c})];
@@ -435,7 +441,11 @@ function eligible(o){
 }
 
 let groupMode='buyer';
-const gv = o => groupMode==='direktor' ? (o.direktor||'') : o.buyer;
+// BUCF gibi "genel" alt gruplar direktör/buyer grubuna girmez; YD ve TR için kendi genel grubunda seçilir
+const genelSet = () => new Set($('genelKod').value.toUpperCase().split(/[\s,;]+/).filter(Boolean));
+const genelLabel = a => a+' (Genel)';
+const isGenel = o => !!o.altGrup && genelSet().has(o.altGrup);
+const gv = o => isGenel(o) ? genelLabel(o.altGrup) : (groupMode==='direktor' ? (o.direktor||'') : o.buyer);
 function setMode(m){ groupMode=m; $('modeBuyer').classList.toggle('on',m==='buyer'); $('modeDir').classList.toggle('on',m==='direktor');
   $('perLbl').firstChild.textContent = m==='direktor' ? 'Direktör başına ' : 'Buyer grup başına ';
   if(state.rows.length){ if(m==='direktor' && !state.rows.some(o=>o.direktor)) toast('Bu dosyada Direktör sütunu yok'); buildGroups(); render(); if(!state.readOnly) findAll(); } }
@@ -446,13 +456,15 @@ function buildGroups(){
   for(const o of state.rows){ if(!state.readOnly && !eligible(o)) continue;
     if(!gv(o)) continue; const k=o.scope+'|'+gv(o); if(!by.has(k)) by.set(k,[]); by.get(k).push(o); }
   const order=[]; for(const o of state.rows){ const v=gv(o); if(v && !order.includes(v)) order.push(v); }
+  const gl=new Set([...genelSet()].map(genelLabel)); order.sort((a,b)=>(gl.has(a)?1:0)-(gl.has(b)?1:0));   // genel gruplar en sonda
+  const perG=Math.max(1,+$('perGenel').value||3);
   const groups=[];
   for(const [scope] of SCOPES){ for(const b of order){ const list=by.get(scope+'|'+b); if(!list) continue;
     if(dir==='asc') list.sort((x,y)=>(x[sortKey]??Infinity)-(y[sortKey]??Infinity));
     else list.sort((x,y)=>(y[sortKey]??-Infinity)-(x[sortKey]??-Infinity));
-    groups.push({scope,buyer:b,list}); } }
+    groups.push({scope,buyer:b,list,per:gl.has(b)?perG:per}); } }
   state.groups=groups;
-  if(!state.readOnly){ state.selected=new Set(); for(const g of groups) g.list.slice(0,per).forEach(o=>state.selected.add(o.scope+'|'+o.key)); }
+  if(!state.readOnly){ state.selected=new Set(); for(const g of groups) g.list.slice(0,g.per).forEach(o=>state.selected.add(o.scope+'|'+o.key)); }
 }
 const selKey = o=>o.scope+'|'+o.key;
 const selectedIn = g=>g.list.filter(o=>state.selected.has(selKey(o)));
@@ -686,7 +698,8 @@ function critHTML(){
     ...($('cEG').checked?['Ürün adında "-EG" olanlar hariç']:[]),
     ...($('cWK').value.trim()!==''?[`Önceki haftalarda çıkma sayısı &le; ${esc($('cWK').value)}`]:[]),
     `Ortalama sipariş kontrol: OrtÜst (geçilen sipariş adedi buyer grup ortalamasının üstünde${Object.keys(limits).length?', revize limitlerle':''})`,
-    `${groupMode==='direktor'?'Direktör':'Buyer grup'} başına YD ve TR için en fazla ${esc($('perGroup').value)} option, sıralama: ${esc($('sortBy').selectedOptions[0].textContent)}`,
+    `${groupMode==='direktor'?'Direktör':'Buyer grup'} başına YD ve TR için en fazla ${esc($('perGroup').value)} option${genelSet().size?` (${esc([...genelSet()].join(', '))} hariç)`:''}, sıralama: ${esc($('sortBy').selectedOptions[0].textContent)}`,
+    ...(genelSet().size?[`${esc([...genelSet()].join(', '))}: direktör/buyer grup ayrımı olmadan YD ve TR için genel en fazla ${esc($('perGenel').value)} option`]:[]),
   ];
   const head=(t)=>P(`<b>${t}</b>`,'color:#333;margin-top:6px;');
   const li=t=>P('• '+t,'color:#555;padding-left:10px;');
@@ -900,7 +913,7 @@ function onCriteria(){ clearTimeout(critTimer); critTimer=setTimeout(()=>{
   if(state.readOnly) toast('Kayıtlı bir hafta açık; şartları uygulamak için Excel dosyasını yükle.');
   else if(state.rows.length){ buildGroups(); render(); findAll(); }
   saveSettings(); },350); }
-for(const id of ['cDH','cGM','cDHop','cGMop','cSTR','cRAF','cEG','cWK',...SL_IDS,'sortBy','perGroup']){ $(id).addEventListener('change',onCriteria); $(id).addEventListener('input',onCriteria); }
+for(const id of ['cDH','cGM','cDHop','cGMop','cSTR','cRAF','cEG','cWK',...SL_IDS,'sortBy','perGroup','perGenel','genelKod']){ $(id).addEventListener('change',onCriteria); $(id).addEventListener('input',onCriteria); }
 $('week').addEventListener('change',async()=>{ state.week=$('week').value.trim(); await loadPrevKeys(); if(state.rows.length && !state.readOnly) buildGroups(); render(); });
 for(const id of ['mTo','mCc','mSubj','mIntro']) $(id).addEventListener('change',saveSettings);
 
@@ -953,11 +966,11 @@ $('importFile').onchange=async e=>{ const f=e.target.files[0]; if(!f) return; tr
   await renderHistory(); toast('Yedek yüklendi'); }catch(err){ toast('Yedek dosyası okunamadı'); } e.target.value=''; };
 
 async function saveSettings(){ await DB.put('settings','s',{to:$('mTo').value,cc:$('mCc').value,subj:$('mSubj').value,intro:$('mIntro').value,
-  proxy:$('proxy').value,dhOp:$('cDHop').value,gmOp:$('cGMop').value,dh:$('cDH').value,gm:$('cGM').value,str:$('cSTR').value,scopeLims:slGet(),raf:$('cRAF').value,eg:$('cEG').checked,wk:$('cWK').value,ssPct:$('ssPct').value,ssMag:$('ssMag').value,sortBy:$('sortBy').value,per:$('perGroup').value,mode:groupMode}); }
+  proxy:$('proxy').value,dhOp:$('cDHop').value,gmOp:$('cGMop').value,dh:$('cDH').value,gm:$('cGM').value,str:$('cSTR').value,scopeLims:slGet(),raf:$('cRAF').value,eg:$('cEG').checked,wk:$('cWK').value,genelKod:$('genelKod').value,perGenel:$('perGenel').value,ssPct:$('ssPct').value,ssMag:$('ssMag').value,sortBy:$('sortBy').value,per:$('perGroup').value,mode:groupMode}); }
 (async function init(){
   const s=await DB.get('settings','s');
   if(s){ $('mTo').value=s.to||''; $('mCc').value=s.cc||''; if(s.subj) $('mSubj').value=s.subj; if(s.intro && !/^Merhaba, bu haftanın şartlara uyan option/.test(s.intro)) $('mIntro').value=s.intro;
-    if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.ssPct!=null) $('ssPct').value=s.ssPct; if(s.ssMag!=null) $('ssMag').value=s.ssMag; if(s.sortBy && s.sortBy!=='gmroi') $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
+    if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.genelKod!=null) $('genelKod').value=s.genelKod; if(s.perGenel) $('perGenel').value=s.perGenel; if(s.ssPct!=null) $('ssPct').value=s.ssPct; if(s.ssMag!=null) $('ssMag').value=s.ssMag; if(s.sortBy && s.sortBy!=='gmroi') $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
   origins=(await DB.get('settings','origins'))||{};
   noPhotoTails=(await DB.get('settings','noPhoto'))||[];
   limits=(await DB.get('settings','limits'))||{};
