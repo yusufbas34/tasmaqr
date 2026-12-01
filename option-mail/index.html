@@ -55,6 +55,9 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
 .st th,.st td{border:1px solid var(--line);padding:3px 6px;text-align:left;white-space:nowrap}
 .st th{background:var(--head);text-align:center}
 .st td.n{text-align:right}
+.st tbody tr:nth-child(even) td{background:var(--head)}
+.st th{color:var(--accent)}
+.st td,.st th{border-color:var(--line)}
 .st th.r{color:var(--red)} .st th.b{color:var(--blue)}
 .groups{display:flex;flex-direction:column;gap:16px}
 .ghead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
@@ -148,7 +151,7 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
           <span class="chip" title="Excel'deki kural: Raf Ömrü 14'ün üstündeyse RafOk. Boş bırakılırsa Excel'deki RafOk/RafNok kullanılır.">Raf Ömrü &gt; <input id="cRAF" type="number" step="1" min="0" value="14"></span>
           <label class="chip" title="Ürün adında -EG geçen optionlar (ör. HRK,HERNA-EG) hesaplamaya alınmaz."><input id="cEG" type="checkbox" checked> Ürün adında "-EG" olanları dahil etme</label>
           <span class="chip" title="Bir option önceki kayıtlı haftalarda kaç kez seçildiyse kartta kırmızı (sayı) olarak yazar. Buraya bir değer girersen, bu sayının ÜSTÜNDE haftada çıkmış optionlar hesaplamadan çıkarılır. Örn. 2 girersen 3 ve daha fazla hafta çıkmış olanlar listeye girmez. Boş bırakılırsa kısıt yok.">Hafta kısıtı ≤ <input id="cWK" type="number" step="1" min="0" placeholder="yok"> <span class="info" aria-hidden="true">i</span></span>
-          <span class="chip">Ortama sipariş kontrol = OrtÜst <button type="button" id="btnLimits" style="padding:1px 8px;font-size:11px">Limitleri düzenle</button></span>
+          <span class="chip" title="Geçilen sipariş adedi bu limitin üstündeyse OrtÜst sayılır. Tüm buyer gruplar için geçerli; grup bazında farklı limit için 'Limitleri düzenle'. Boş bırakılırsa Excel'deki Sipariş Adet Kontrol değeri kullanılır.">Ortama sipariş kontrol = OrtÜst · Geçilen sipariş &gt; <input id="limDefault" type="number" step="100" min="0" value="5000" placeholder="Excel" style="width:80px"> <button type="button" id="btnLimits" style="padding:1px 8px;font-size:11px">Limitleri düzenle</button></span>
         </div>
         <div class="row">
           <label class="f">Sıralama (ilk N seçilir)
@@ -241,9 +244,9 @@ En altta yer alan kriterlere göre worstseller çıkan option listesi ve sıfır
   <section class="panel" id="limitsPanel" hidden>
     <div class="row" style="justify-content:space-between">
       <h2>Ortalama sipariş limitleri</h2>
-      <div class="row"><button id="btnLimReset">Excel değerlerine dön</button><button id="btnLimClose">Kapat</button></div>
+      <div class="row"><button id="btnLimReset">Grup limitlerini temizle</button><button id="btnLimClose">Kapat</button></div>
     </div>
-    <div class="small muted" style="margin:6px 0 10px">Geçilen sipariş adedi bu limitin üstündeyse option "OrtÜst" sayılır. Boş bırakılan kutuda Excel'deki "Sipariş Adet Kontrol" değeri kullanılır. Değiştirdiğin limitler kayıtlı kalır.</div>
+    <div class="small muted" style="margin:6px 0 10px">Geçilen sipariş adedi bu limitin üstündeyse option "OrtÜst" sayılır. Boş bırakılan kutuda şartlardaki genel limit (varsayılan 5000), o da boşsa Excel'deki "Sipariş Adet Kontrol" değeri kullanılır. Değiştirdiğin limitler kayıtlı kalır.</div>
     <div id="limitsBody"></div>
   </section>
 
@@ -396,14 +399,16 @@ function parseWorkbook(wb){
 let limits={};
 const limKey=(scope,buyer)=>scope+'|'+buyer;
 function excelLimit(scope,buyer){ const o=state.rows.find(r=>r.scope===scope && r.buyer===buyer && r.kontrol!=null); return o?o.kontrol:null; }
-function limitFor(o){ const v=limits[limKey(o.scope,o.buyer)]; return (v!=null && v!=='' && !isNaN(v)) ? +v : o.kontrol; }
+// Limit önceliği: grup bazında girilen limit > tüm gruplar için limit (varsayılan 5000) > Excel'deki değer
+const defLimit = () => { const t=$('limDefault').value.trim(); return t===''||isNaN(t)?null:+t; };
+function limitFor(o){ const v=limits[limKey(o.scope,o.buyer)]; if(v!=null && v!=='' && !isNaN(v)) return +v; const d=defLimit(); return d!=null?d:o.kontrol; }
 function ortUst(o){ const L=limitFor(o); if(L==null) return o.ortKontrol==='OrtÜst'; return (o.sip||0) > L; }
 function renderLimits(){
   const host=$('limitsBody'); const buyers=[]; for(const o of state.rows) if(!buyers.includes(o.buyer)) buyers.push(o.buyer);
   if(!buyers.length){ host.innerHTML='<div class="muted small">Önce Excel dosyasını yükle.</div>'; return; }
   const cell=(sc,b)=>{ const ex=excelLimit(sc,b); const k=limKey(sc,b); const v=limits[k];
-    return `<td><input type="number" step="1" min="0" id="lim_${esc(k)}" data-k="${esc(k)}" value="${v!=null&&v!==''?esc(v):''}" placeholder="${ex!=null?Math.round(ex):''}" style="width:100px">
-      <div class="small muted">Excel: ${ex!=null?nfInt.format(ex):'-'}${v!=null&&v!==''?' · <b style="color:var(--accent2)">değişti</b>':''}</div></td>`; };
+    return `<td><input type="number" step="1" min="0" id="lim_${esc(k)}" data-k="${esc(k)}" value="${v!=null&&v!==''?esc(v):''}" placeholder="${defLimit()!=null?defLimit():(ex!=null?Math.round(ex):'')}" style="width:100px">
+      <div class="small muted">${defLimit()!=null?'Genel: '+nfInt.format(defLimit())+' · ':''}Excel: ${ex!=null?nfInt.format(ex):'-'}${v!=null&&v!==''?' · <b style="color:var(--accent2)">değişti</b>':''}</div></td>`; };
   host.innerHTML=`<div class="scroll"><table class="st" style="width:auto"><thead><tr><th>Buyer Grup</th><th>YD limit</th><th>TR limit</th></tr></thead><tbody>
     ${buyers.map(b=>`<tr><td style="font-weight:600">${esc(b)}</td>${cell('YurtDisi',b)}${cell('YurtIci',b)}</tr>`).join('')}</tbody></table></div>`;
   let lt;
@@ -655,7 +660,10 @@ document.addEventListener('paste',e=>{ if(!activeSlot || !document.body.contains
   e.preventDefault(); handleTransfer(e.clipboardData, activeSlot.dataset.key); });
 
 // ---------- Mail HTML (inline stil, Outlook uyumlu tablolar) ----------
-const B='border:1px solid #9e9e9e;'; const TD='font-family:Calibri,Arial,sans-serif;font-size:11px;line-height:13px;mso-line-height-rule:exactly;';
+const B='border:1px solid #dcdcec;'; const TD='font-family:Calibri,Arial,sans-serif;font-size:12px;line-height:15px;mso-line-height-rule:exactly;color:#1f2240;';
+// Mail tablo renkleri
+const C={band:'#2b1fb8', head:'#ecebff', headTx:'#2b1fb8', zebra:'#f7f7fd', label:'#f4f4fa', w:'#eeecff', wTx:'#3d2cff', ss:'#ffe3ea', ssTx:'#c2185b', bucf:'#8a2cff'};
+const magCell = o => o.altGrup ? (o.altGrup==='BUC'?esc(o.altGrup):`<b style="color:${C.bucf}">${esc(o.altGrup)}</b>`) : '-';
 // Outlook (Word motoru) hücre metnini paragraf yapıp altına boşluk ekliyor; boşluğu sıfırlayan paragraf sarmalayıcı
 const P=(t,st='')=>`<p class="MsoNormal" style="margin:0;${TD}${st}">${t}</p>`;
 // Resim boyutları (Outlook'ta doğru boy için genişlik+yükseklik birlikte verilir)
@@ -667,18 +675,19 @@ function sumTable(scope,forMail){
   const sc=SCOPES.find(s=>s[0]===scope); const rows=[];
   for(const g of state.groups.filter(g=>g.scope===scope)) for(const o of selectedIn(g)) rows.push(o);
   if(!forMail){
-    return `<div class="scroll"><table class="st"><caption>${sc[1]}</caption><thead><tr>${groupMode==='direktor'?'<th>Direktör</th>':''}<th>BuyerGrupTanim</th><th>UrunAd</th><th>RenkKod</th><th>RenkTanim</th>
+    return `<div class="scroll"><table class="st"><caption>${sc[1]}</caption><thead><tr><th>MAG</th>${groupMode==='direktor'?'<th>Direktör</th>':''}<th>BuyerGrupTanim</th><th>UrunAd</th><th>RenkKod</th><th>RenkTanim</th>
       <th class="r">Ortalma Reyon Devir Hızı</th><th class="b">GMROI (Son 7 Gün)</th><th>Geçilen Sipariş Adet</th><th>Sıfır Satış %</th></tr></thead><tbody>
-      ${rows.map(o=>`<tr>${groupMode==='direktor'?`<td>${esc(o.direktor)}</td>`:''}<td>${esc(o.buyer)}</td><td>${esc(o.urunAd)}${wkTag(o)}</td><td>${esc(o.renkKod)}</td><td>${esc(o.renkTanim)}</td>
-      <td class="n">${fmt(o.dh,'dec')}</td><td class="n">${fmt(o.gmroi,'dec')}</td><td class="n">${fmt(o.sip,'int')}</td><td class="n">${o.ssHit?fmt(o.ssAvg,'pct'):''}</td></tr>`).join('')||'<tr><td colspan="9">Uygun option yok</td></tr>'}
+      ${rows.map(o=>`<tr><td>${esc(o.altGrup||'-')}</td>${groupMode==='direktor'?`<td>${esc(o.direktor)}</td>`:''}<td>${esc(o.buyer)}</td><td>${esc(o.urunAd)}${wkTag(o)}</td><td>${esc(o.renkKod)}</td><td>${esc(o.renkTanim)}</td>
+      <td class="n">${fmt(o.dh,'dec')}</td><td class="n">${fmt(o.gmroi,'dec')}</td><td class="n">${fmt(o.sip,'int')}</td><td class="n">${o.ssHit?fmt(o.ssAvg,'pct'):''}</td></tr>`).join('')||'<tr><td colspan="10">Uygun option yok</td></tr>'}
       </tbody></table></div>`;
   }
-  const th=(t,c)=>`<td style="${B}${TD}background:#f2f2f2;padding:2px 5px;">${P(t,'font-weight:bold;text-align:center;'+(c?'color:'+c+';':''))}</td>`;
-  const td=(t,r)=>`<td style="${B}${TD}padding:1px 5px;white-space:nowrap;">${P(t,'white-space:nowrap;'+(r?'text-align:right;':''))}</td>`;
+  const cols=(groupMode==='direktor'?10:9);
+  const th=(t,c)=>`<td style="${B}background:${C.head};padding:4px 7px;">${P(t,'font-weight:bold;text-align:center;color:'+(c||C.headTx)+';')}</td>`;
+  const td=(t,r,i,extra='')=>`<td style="${B}background:${i%2?C.zebra:'#ffffff'};padding:3px 7px;white-space:nowrap;${extra}">${P(t,'white-space:nowrap;'+(r?'text-align:right;':''))}</td>`;
   return `<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;">
-    <tr><td colspan="${groupMode==='direktor'?9:8}" style="${B}${TD}background:#3d2cff;padding:3px;">${P(sc[1],'color:#ffffff;font-weight:bold;text-align:center;')}</td></tr>
-    <tr>${groupMode==='direktor'?th('Direktör'):''}${th('BuyerGrupTanim')}${th('UrunAd')}${th('RenkKod')}${th('RenkTanim')}${th('Ortalma Reyon<br>Devir Hızı','#c00000')}${th('GMROI<br>(Son 7 Gün)','#0070c0')}${th('Geçilen<br>Sipariş Adet')}${th('Sıfır<br>Satış %','#c2185b')}</tr>
-    ${rows.map(o=>`<tr>${groupMode==='direktor'?td(esc(o.direktor)):''}${td(esc(o.buyer))}${td(esc(o.urunAd)+wkTagMail(o))}${td(esc(o.renkKod))}${td(esc(o.renkTanim))}${td(fmt(o.dh,'dec'),1)}${td(fmt(o.gmroi,'dec'),1)}${td(fmt(o.sip,'int'),1)}${td(o.ssHit?fmt(o.ssAvg,'pct'):'',1)}</tr>`).join('')}
+    <tr><td colspan="${cols}" style="border:1px solid ${C.band};background:${C.band};padding:6px;">${P(sc[2]+' ('+sc[1]+')','color:#ffffff;font-weight:bold;font-size:13px;text-align:center;')}</td></tr>
+    <tr>${th('MAG')}${groupMode==='direktor'?th('Direktör'):''}${th('BuyerGrupTanim')}${th('UrunAd')}${th('RenkKod')}${th('RenkTanim')}${th('Ortalma Reyon<br>Devir Hızı','#c00000')}${th('GMROI<br>(Son 7 Gün)','#0070c0')}${th('Geçilen<br>Sipariş Adet')}${th('Sıfır<br>Satış %',C.ssTx)}</tr>
+    ${rows.map((o,i)=>`<tr>${td(magCell(o),0,i,'text-align:center;')}${groupMode==='direktor'?td(esc(o.direktor),0,i):''}${td(esc(o.buyer),0,i)}${td('<b>'+esc(o.urunAd)+'</b>'+wkTagMail(o),0,i)}${td(esc(o.renkKod),0,i)}${td(esc(o.renkTanim),0,i)}${td(fmt(o.dh,'dec'),1,i)}${td(fmt(o.gmroi,'dec'),1,i)}${td(fmt(o.sip,'int'),1,i)}${o.ssHit?td(`<b style="color:${C.ssTx}">${fmt(o.ssAvg,'pct')}</b>`,1,i,'background:'+C.ss+';'):td('',1,i)}</tr>`).join('')||`<tr>${td('Uygun option yok',0,0)}</tr>`}
   </table>`;
 }
 function summaryHTML(forMail){
@@ -697,7 +706,7 @@ function critHTML(){
     `Raf Ömrü ${$('cRAF').value.trim()!==''?'&gt; '+esc($('cRAF').value):'RafOk'}`,
     ...($('cEG').checked?['Ürün adında "-EG" olanlar hariç']:[]),
     ...($('cWK').value.trim()!==''?[`Önceki haftalarda çıkma sayısı &le; ${esc($('cWK').value)}`]:[]),
-    `Ortalama sipariş kontrol: OrtÜst (geçilen sipariş adedi buyer grup ortalamasının üstünde${Object.keys(limits).length?', revize limitlerle':''})`,
+    `Ortalama sipariş kontrol: OrtÜst (geçilen sipariş adedi ${defLimit()!=null?'&gt; '+nfInt.format(defLimit()):'buyer grup ortalamasının üstünde'}${Object.keys(limits).length?', bazı gruplarda revize limitlerle':''})`,
     `${groupMode==='direktor'?'Direktör':'Buyer grup'} başına YD ve TR için en fazla ${esc($('perGroup').value)} option${genelSet().size?` (${esc([...genelSet()].join(', '))} hariç)`:''}, sıralama: ${esc($('sortBy').selectedOptions[0].textContent)}`,
     ...(genelSet().size?[`${esc([...genelSet()].join(', '))}: direktör/buyer grup ayrımı olmadan YD ve TR için genel en fazla ${esc($('perGenel').value)} option`]:[]),
   ];
@@ -722,14 +731,14 @@ function mailHTML(imgSrc){
   for(const g of state.groups){ const sel=selectedIn(g); if(!sel.length) continue;
     const sc=SCOPES.find(s=>s[0]===g.scope); const n=sel.length;
     h+=`<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin-bottom:18px;">`;
-    h+=`<tr><td colspan="${n*2}" style="${B}background:#3d2cff;padding:4px;">${P(esc(sc[2])+' / '+esc(g.buyer),'font-size:13px;line-height:16px;text-align:center;font-weight:bold;color:#ffffff;')}</td></tr>`;
-    h+=`<tr>${sel.map(o=>`<td colspan="2" style="${B}padding:2px 4px;width:260px;background:${o.ssHit?'#ffe3ea':'#eeecff'};">${P(`${o.ssHit?'[W+SS]':'[W]'} ${esc(o.ozel)}-${esc(o.urunAd)} - ${esc(o.renkTanim)} -${esc(o.renkKod)}${wkTagMail(o)}${o.multiKl?'<br><span style="font-weight:normal">'+esc(o.klasman)+'</span>':''}`,'text-align:center;color:'+(o.ssHit?'#c2185b':'#3d2cff')+';font-weight:bold;')}</td>`).join('')}</tr>`;
+    h+=`<tr><td colspan="${n*2}" style="border:1px solid ${C.band};background:${C.band};padding:7px;">${P(esc(sc[2])+' / '+esc(g.buyer),'font-size:14px;line-height:17px;text-align:center;font-weight:bold;color:#ffffff;')}</td></tr>`;
+    h+=`<tr>${sel.map(o=>`<td colspan="2" style="${B}padding:5px 6px;width:270px;background:${o.ssHit?C.ss:C.w};">${P(`${o.ssHit?'[W+SS]':'[W]'} ${esc(o.ozel)}-${esc(o.urunAd)} - ${esc(o.renkTanim)} -${esc(o.renkKod)}${wkTagMail(o)}${o.multiKl?'<br><span style="font-weight:normal">'+esc(o.klasman)+'</span>':''}`,'text-align:center;color:'+(o.ssHit?C.ssTx:C.wTx)+';font-weight:bold;')}</td>`).join('')}</tr>`;
     h+=`<tr>${sel.map(o=>{ const s=images[o.key]; const src=s?imgSrc(o.key,s):'';
       const [w,hh]=imgSize(o.key);
-      return `<td colspan="2" valign="middle" style="${B}padding:3px;">${P(src?`<img src="${esc(src)}" width="${w}" height="${hh}" style="width:${w}px;height:${hh}px;border:0;" alt="${esc(o.urunAd)}">`:'RESİM','text-align:center;line-height:normal;mso-line-height-rule:at-least;')}</td>`; }).join('')}</tr>`;
-    for(const m of metricsFor(sel)){
-      h+=`<tr>${sel.map(o=>{ const [l,k,t]=mOf(m,o); return `<td style="${B}padding:1px 5px;white-space:nowrap;">${P(esc(l),'font-weight:bold;white-space:nowrap;')}</td><td style="${B}padding:1px 6px;white-space:nowrap;width:60px;">${P(fmt(o[k],t),'text-align:right;white-space:nowrap;')}</td>`; }).join('')}</tr>`;
-    }
+      return `<td colspan="2" valign="middle" style="${B}padding:6px;background:#ffffff;">${P(src?`<img src="${esc(src)}" width="${w}" height="${hh}" style="width:${w}px;height:${hh}px;border:0;" alt="${esc(o.urunAd)}">`:'RESİM','text-align:center;line-height:normal;mso-line-height-rule:at-least;')}</td>`; }).join('')}</tr>`;
+    metricsFor(sel).forEach((m,mi)=>{ const bg=mi%2?C.zebra:'#ffffff';
+      h+=`<tr>${sel.map(o=>{ const [l,k,t]=mOf(m,o); const ss=m[3]==='ss';
+        return `<td style="${B}padding:3px 7px;white-space:nowrap;background:${ss?C.ss:C.label};">${P(esc(l),'white-space:nowrap;color:'+(ss?C.ssTx:'#4a4e6a')+';')}</td><td style="${B}padding:3px 7px;white-space:nowrap;width:64px;background:${ss?C.ss:bg};">${P(fmt(o[k],t),'text-align:right;white-space:nowrap;font-weight:bold;'+(ss?'color:'+C.ssTx+';':''))}</td>`; }).join('')}</tr>`; });
     h+='</table>';
     h+=`<table cellspacing="0" cellpadding="0" width="100%"><tr><td height="22" style="height:22px;">${P('&nbsp;')}</td></tr></table>`;
   }
@@ -909,11 +918,11 @@ $('file').onchange=e=>{ const f=e.target.files[0]; if(f) loadFile(f); e.target.v
 $('drop').addEventListener('drop',e=>{ e.preventDefault(); const f=e.dataTransfer.files[0]; if(f) loadFile(f); });
 // Şart değişince liste hemen yenilenir (yazarken kısa bir beklemeyle), yeni seçilenlerin resmi de aranır
 let critTimer;
-function onCriteria(){ clearTimeout(critTimer); critTimer=setTimeout(()=>{
+function onCriteria(){ clearTimeout(critTimer); critTimer=setTimeout(()=>{ if(!$('limitsPanel').hidden) renderLimits();
   if(state.readOnly) toast('Kayıtlı bir hafta açık; şartları uygulamak için Excel dosyasını yükle.');
   else if(state.rows.length){ buildGroups(); render(); findAll(); }
   saveSettings(); },350); }
-for(const id of ['cDH','cGM','cDHop','cGMop','cSTR','cRAF','cEG','cWK',...SL_IDS,'sortBy','perGroup','perGenel','genelKod']){ $(id).addEventListener('change',onCriteria); $(id).addEventListener('input',onCriteria); }
+for(const id of ['cDH','cGM','cDHop','cGMop','cSTR','cRAF','cEG','cWK',...SL_IDS,'sortBy','perGroup','perGenel','genelKod','limDefault']){ $(id).addEventListener('change',onCriteria); $(id).addEventListener('input',onCriteria); }
 $('week').addEventListener('change',async()=>{ state.week=$('week').value.trim(); await loadPrevKeys(); if(state.rows.length && !state.readOnly) buildGroups(); render(); });
 for(const id of ['mTo','mCc','mSubj','mIntro']) $(id).addEventListener('change',saveSettings);
 
@@ -954,7 +963,7 @@ $('btnClearImg').onclick=async e=>{ const b=e.currentTarget;
   DB.put('settings','origins',origins); DB.put('settings','noPhoto',[]); render(); findAll(); toast('Resimler sıfırlandı, yeniden yükleniyor'); };
 $('btnLimits').onclick=()=>{ const p=$('limitsPanel'); p.hidden=!p.hidden; if(!p.hidden){ renderLimits(); p.scrollIntoView({behavior:'smooth',block:'start'}); } };
 $('btnLimClose').onclick=()=>{ $('limitsPanel').hidden=true; };
-$('btnLimReset').onclick=()=>{ limits={}; DB.put('settings','limits',limits); if(state.rows.length && !state.readOnly){ buildGroups(); render(); } renderLimits(); toast('Limitler Excel değerlerine döndü'); };
+$('btnLimReset').onclick=()=>{ limits={}; DB.put('settings','limits',limits); if(state.rows.length && !state.readOnly){ buildGroups(); render(); } renderLimits(); toast('Grup limitleri temizlendi; genel limit kullanılıyor'); };
 $('modeBuyer').onclick=()=>{ setMode('buyer'); saveSettings(); };
 $('modeDir').onclick=()=>{ setMode('direktor'); saveSettings(); };
 $('proxy').addEventListener('change',saveSettings);
@@ -966,11 +975,11 @@ $('importFile').onchange=async e=>{ const f=e.target.files[0]; if(!f) return; tr
   await renderHistory(); toast('Yedek yüklendi'); }catch(err){ toast('Yedek dosyası okunamadı'); } e.target.value=''; };
 
 async function saveSettings(){ await DB.put('settings','s',{to:$('mTo').value,cc:$('mCc').value,subj:$('mSubj').value,intro:$('mIntro').value,
-  proxy:$('proxy').value,dhOp:$('cDHop').value,gmOp:$('cGMop').value,dh:$('cDH').value,gm:$('cGM').value,str:$('cSTR').value,scopeLims:slGet(),raf:$('cRAF').value,eg:$('cEG').checked,wk:$('cWK').value,genelKod:$('genelKod').value,perGenel:$('perGenel').value,ssPct:$('ssPct').value,ssMag:$('ssMag').value,sortBy:$('sortBy').value,per:$('perGroup').value,mode:groupMode}); }
+  proxy:$('proxy').value,dhOp:$('cDHop').value,gmOp:$('cGMop').value,dh:$('cDH').value,gm:$('cGM').value,str:$('cSTR').value,scopeLims:slGet(),raf:$('cRAF').value,eg:$('cEG').checked,wk:$('cWK').value,limDefault:$('limDefault').value,genelKod:$('genelKod').value,perGenel:$('perGenel').value,ssPct:$('ssPct').value,ssMag:$('ssMag').value,sortBy:$('sortBy').value,per:$('perGroup').value,mode:groupMode}); }
 (async function init(){
   const s=await DB.get('settings','s');
   if(s){ $('mTo').value=s.to||''; $('mCc').value=s.cc||''; if(s.subj) $('mSubj').value=s.subj; if(s.intro && !/^Merhaba, bu haftanın şartlara uyan option/.test(s.intro)) $('mIntro').value=s.intro;
-    if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.genelKod!=null) $('genelKod').value=s.genelKod; if(s.perGenel) $('perGenel').value=s.perGenel; if(s.ssPct!=null) $('ssPct').value=s.ssPct; if(s.ssMag!=null) $('ssMag').value=s.ssMag; if(s.sortBy && s.sortBy!=='gmroi') $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
+    if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.limDefault!=null && s.limDefault!=='') $('limDefault').value=s.limDefault; if(s.genelKod!=null) $('genelKod').value=s.genelKod; if(s.perGenel) $('perGenel').value=s.perGenel; if(s.ssPct!=null) $('ssPct').value=s.ssPct; if(s.ssMag!=null) $('ssMag').value=s.ssMag; if(s.sortBy && s.sortBy!=='gmroi') $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
   origins=(await DB.get('settings','origins'))||{};
   noPhotoTails=(await DB.get('settings','noPhoto'))||[];
   limits=(await DB.get('settings','limits'))||{};
