@@ -180,8 +180,8 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
           <label class="f" id="perLbl">Buyer grup başına
             <input id="perGroup" type="number" min="1" max="10" value="3">
           </label>
-          <label class="f" title="Bu Merch Alt Grup kodlarındaki optionlar direktör/buyer grubuna dahil edilmez; YD ve TR için ayrı, genel bir grup olarak seçilir. Birden fazla kod için virgülle ayır.">Genel seçilecek alt grup
-            <input id="genelKod" type="text" value="BUCF" style="width:110px">
+          <label class="f" title="Boş bırakılırsa tüm alt gruplar (BUC, BUCF) Excel'deki direktörün/buyer grubun altında değerlendirilir. Buraya bir kod yazarsan o koddaki optionlar ayrı, genel bir grupta seçilir.">Genel seçilecek alt grup
+            <input id="genelKod" type="text" value="" placeholder="yok" style="width:110px">
           </label>
           <label class="f">Genel grupta adet
             <input id="perGenel" type="number" min="1" max="10" value="3">
@@ -979,7 +979,7 @@ async function saveSettings(){ await DB.put('settings','s',{to:$('mTo').value,cc
 (async function init(){
   const s=await DB.get('settings','s');
   if(s){ $('mTo').value=s.to||''; $('mCc').value=s.cc||''; if(s.subj) $('mSubj').value=s.subj; if(s.intro && !/^Merhaba, bu haftanın şartlara uyan option/.test(s.intro)) $('mIntro').value=s.intro;
-    if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.limDefault!=null && s.limDefault!=='') $('limDefault').value=s.limDefault; if(s.genelKod!=null) $('genelKod').value=s.genelKod; if(s.perGenel) $('perGenel').value=s.perGenel; if(s.ssPct!=null) $('ssPct').value=s.ssPct; if(s.ssMag!=null) $('ssMag').value=s.ssMag; if(s.sortBy && s.sortBy!=='gmroi') $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
+    if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.limDefault!=null && s.limDefault!=='') $('limDefault').value=s.limDefault; if(s.genelKod!=null && s.genelKod.trim().toUpperCase()!=='BUCF') $('genelKod').value=s.genelKod; if(s.perGenel) $('perGenel').value=s.perGenel; if(s.ssPct!=null) $('ssPct').value=s.ssPct; if(s.ssMag!=null) $('ssMag').value=s.ssMag; if(s.sortBy && s.sortBy!=='gmroi') $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
   origins=(await DB.get('settings','origins'))||{};
   noPhotoTails=(await DB.get('settings','noPhoto'))||[];
   limits=(await DB.get('settings','limits'))||{};
