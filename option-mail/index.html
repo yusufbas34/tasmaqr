@@ -114,6 +114,10 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
     </div>
     <div class="row">
       <span class="chip">Hafta <input id="week" type="text" style="width:80px;padding:2px 6px" placeholder="202645"></span>
+      <span class="chip" title="Her çalışma alanının (marka) haftalık kayıtları, resimleri, şartları ve limitleri ayrı saklanır; birbirine karışmaz.">Çalışma alanı
+        <select id="brand" style="padding:2px 6px"></select>
+        <input id="brandNew" type="text" placeholder="Yeni marka adı, Enter" hidden style="width:150px;padding:2px 6px">
+      </span>
       <button id="btnSave2" class="hsave" disabled>Haftayı Kaydet</button>
     </div>
   </header>
@@ -261,7 +265,7 @@ En altta yer alan kriterlere göre worstseller çıkan option listesi ve sıfır
         <input id="importFile" type="file" accept=".json" hidden>
       </div>
     </div>
-    <div class="small muted" style="margin:6px 0 10px">Kayıtlar bu tarayıcıda saklanır. Mail oluşturduğunda hafta otomatik kaydedilir. </div>
+    <div class="small muted" style="margin:6px 0 10px">Kayıtlar bu tarayıcıda, üstte seçili <b>çalışma alanı</b> için saklanır; her markanın kayıtları ayrıdır. Mail oluşturduğunda hafta otomatik kaydedilir. </div>
     <div id="history" class="hist"></div>
   </section>
 </div>
@@ -323,9 +327,24 @@ let prevCounts = new Map(); // scope|key -> önceki kayıtlı haftalarda kaç ke
 let activeSlot = null;
 
 // ---------- IndexedDB ----------
+// ---------- Çalışma alanı (marka) ----------
+// Seçili marka tarayıcıda hatırlanır; her markanın verisi ayrı bir veritabanında durur.
+const LS = { get:k=>{ try{ return localStorage.getItem(k); }catch(e){ return null; } }, set:(k,v)=>{ try{ localStorage.setItem(k,v); }catch(e){} } };
+const BRAND = LS.get('optionSecici.brand')||'';
+function brandList(){ try{ return JSON.parse(LS.get('optionSecici.brands')||'[]'); }catch(e){ return []; } }
+function initBrand(){
+  const sel=$('brand'), list=brandList();
+  sel.innerHTML=`<option value="">Varsayılan (ilk kurulum)</option>`+list.map(b=>`<option value="${esc(b)}">${esc(b)}</option>`).join('')+`<option value="__new__">+ Yeni çalışma alanı…</option>`;
+  sel.value=BRAND;
+  sel.onchange=()=>{ if(sel.value==='__new__'){ sel.hidden=true; $('brandNew').hidden=false; $('brandNew').focus(); return; }
+    LS.set('optionSecici.brand',sel.value); location.reload(); };
+  $('brandNew').onkeydown=e=>{ if(e.key==='Escape'){ $('brandNew').hidden=true; sel.hidden=false; sel.value=BRAND; return; }
+    if(e.key!=='Enter') return; const n=$('brandNew').value.trim(); if(!n) return;
+    const l=brandList(); if(!l.includes(n)) l.push(n); LS.set('optionSecici.brands',JSON.stringify(l)); LS.set('optionSecici.brand',n); location.reload(); };
+}
 const DB = (()=>{ let p;
   function open(){ if(p) return p; p = new Promise((res,rej)=>{ try{
-      const r = indexedDB.open('optionSecici',1);
+      const r = indexedDB.open(BRAND?'optionSecici::'+BRAND:'optionSecici',1);   // her marka ayrı veritabanı
       r.onupgradeneeded = ()=>{ const db=r.result; db.createObjectStore('weeks'); db.createObjectStore('images'); db.createObjectStore('settings'); };
       r.onsuccess = ()=>res(r.result); r.onerror = ()=>rej(r.error);
     }catch(e){rej(e)} }); return p; }
@@ -977,6 +996,7 @@ $('importFile').onchange=async e=>{ const f=e.target.files[0]; if(!f) return; tr
 async function saveSettings(){ await DB.put('settings','s',{to:$('mTo').value,cc:$('mCc').value,subj:$('mSubj').value,intro:$('mIntro').value,
   proxy:$('proxy').value,dhOp:$('cDHop').value,gmOp:$('cGMop').value,dh:$('cDH').value,gm:$('cGM').value,str:$('cSTR').value,scopeLims:slGet(),raf:$('cRAF').value,eg:$('cEG').checked,wk:$('cWK').value,limDefault:$('limDefault').value,genelKod:$('genelKod').value,perGenel:$('perGenel').value,ssPct:$('ssPct').value,ssMag:$('ssMag').value,sortBy:$('sortBy').value,per:$('perGroup').value,mode:groupMode}); }
 (async function init(){
+  initBrand();
   const s=await DB.get('settings','s');
   if(s){ $('mTo').value=s.to||''; $('mCc').value=s.cc||''; if(s.subj) $('mSubj').value=s.subj; if(s.intro && !/^Merhaba, bu haftanın şartlara uyan option/.test(s.intro)) $('mIntro').value=s.intro;
     if(s.proxy!=null) $('proxy').value=s.proxy; if(s.dhOp) $('cDHop').value=s.dhOp; if(s.gmOp) $('cGMop').value=s.gmOp; if(s.dh!=null) $('cDH').value=s.dh; if(s.gm!=null) $('cGM').value=s.gm; if(s.str!=null) $('cSTR').value=s.str; if(s.scopeLims) slSet(s.scopeLims); if(s.raf!=null) $('cRAF').value=s.raf; if(s.eg!=null) $('cEG').checked=s.eg; if(s.wk!=null) $('cWK').value=s.wk; if(s.limDefault!=null && s.limDefault!=='') $('limDefault').value=s.limDefault; if(s.genelKod!=null && s.genelKod.trim().toUpperCase()!=='BUCF') $('genelKod').value=s.genelKod; if(s.perGenel) $('perGenel').value=s.perGenel; if(s.ssPct!=null) $('ssPct').value=s.ssPct; if(s.ssMag!=null) $('ssMag').value=s.ssMag; if(s.sortBy && s.sortBy!=='gmroi') $('sortBy').value=s.sortBy; if(s.per) $('perGroup').value=s.per; if(s.mode) setMode(s.mode); }
