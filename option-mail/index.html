@@ -305,7 +305,8 @@ const METRICS = [
 ];
 const metricsFor = sel => METRICS.filter(m=>m[3]!=='ss' || sel.some(o=>o.ssHit));  // sıfır satış satırları sadece gerekiyorsa
 // Metrik satırı: YD için alternatif başlık/sütun varsa onu kullan
-const mOf = (m,o) => (Array.isArray(m[3]) && o.scope==='YurtDisi') ? [m[3][0],m[3][1],m[2]] : [m[0],m[1],m[2]];
+const mOf = (m,o) => (Array.isArray(m[3]) && o.scope==='YurtDisi') ? [m[3][0],m[3][1],m[2]]
+  : (m[1]==='ssN' && o.scope==='YurtIci') ? ['Sıfır Satış Bölge Sayısı (TR)','ssN','int'] : [m[0],m[1],m[2]];
 // Direktör eşleşmesi: Buyer Grup + MAG (Merch Alt Grup) -> Direktör. Bu tablo Excel'deki Direktör sütununun ÖNÜNE geçer.
 // (DOKUMA ÜST: BUC'ta Abdullah Karakurt, BUCF'de Aylin Rençber)
 const DIR_MAP = {
@@ -749,7 +750,9 @@ function critHTML(){
   let h=P('&nbsp;')+head(`Worstseller şartları (Hafta: ${esc(state.week)})`)+w.map(li).join('');
   if(ssRows.length){
     const ssl=[`Sıfır Satış % &gt; %${esc($('ssPct').value)}`,`Stoklu Mağaza &gt; ${esc($('ssMag').value)}`,
-      'Sıfır Satış Ülke Sayısı: şartı sağlayan ülkeler (Türkiye hariç)','Sıfır Satış % (Ort.): şartı sağlayan satırların ortalaması'];
+      'YD optionları: yurtdışı ülkelerdeki sıfır satış (Sıfır Satış Ülke Sayısı = şartı sağlayan ülke sayısı, Türkiye hariç)',
+      'TR optionları: sadece Türkiye\'deki sıfır satış (Sıfır Satış Bölge Sayısı = şartı sağlayan dağıtım bölgesi sayısı)',
+      'Sıfır Satış % (Ort.): şartı sağlayan satırların ortalaması'];
     h+=P('&nbsp;')+head(`Sıfır satış şartları${ssWeek?` (Rapor haftası: ${esc(ssWeek)})`:''}`)+ssl.map(li).join('');
   }
   return h;
@@ -883,12 +886,13 @@ function parseSS(wb){
       const pi=hdr.findIndex(h=>h==='sıfır satış %'||h==='sifir satis %'||/^s[ıi]f[ıi]r sat[ıi][şs] ?%/.test(h));
       const mi=hdr.findIndex(h=>/^stoklu ma[ğg]aza/.test(h));
       const ui=hdr.findIndex(h=>/[üu]lke|country/.test(h));
+      const ri=hdr.findIndex(h=>/da[ğg][ıi]t[ıi]m b[öo]lge/.test(h));
       const hi=hdr.indexOf('hafta');
       if(pi<0||mi<0) throw new Error('"Sıfır Satış %" veya "Stoklu Mağaza" başlığı bulunamadı ('+n+' sayfası).');
       const out=[]; for(let i=r+1;i<a.length;i++){ const row=a[i]; if(!row) continue; const code=normCode(row[ci]); if(!code) continue;
         let pct=num(typeof row[pi]==='string'?row[pi].replace('%',''):row[pi]); if(pct==null) continue;
         if(typeof row[pi]==='string' && /%/.test(row[pi])) pct/=100; else if(pct>1) pct/=100;   // %30 / 30 / 0,30 hepsi 0,30
-        out.push({code,pct,mag:num(row[mi])||0,country:ui>=0?norm(row[ui]):'',idx:i}); }
+        out.push({code,pct,mag:num(row[mi])||0,country:ui>=0?norm(row[ui]):'',region:ri>=0?norm(row[ri]):'',idx:i}); }
       let week=''; if(hi>=0) for(let i=r+1;i<a.length&&!week;i++){ const v=num((a[i]||[])[hi]); if(v>200000&&v<300000) week=String(Math.round(v)); }
       return {sheet:n,rows:out,hasCountry:ui>=0,week};
     }
@@ -901,10 +905,12 @@ function applySS(){
   const pT=(+$('ssPct').value||0)/100, mT=+$('ssMag').value||0; const by=new Map();
   for(const r of ssRows){ if(!(r.pct>pT && r.mag>mT)) continue; if(!by.has(r.code)) by.set(r.code,[]); by.get(r.code).push(r); }
   for(const o of state.rows){ const list=by.get(normCode(o.code||o.key))||by.get(normCode(o.ozel+o.renkKod));
-    if(list&&list.length){ o.ssHit=true;
-      // Ülke sayısına Türkiye dahil edilmez (oran ve [W+SS] bilgisi tüm satırlardan)
-      o.ssN=new Set(list.filter(r=>!isTurkey(r.country)).map(r=>r.country||('#'+r.idx))).size;
-      o.ssAvg=list.reduce((a,r)=>a+r.pct,0)/list.length; }
+    // Rapor aynı option kodunu hem Türkiye hem yurtdışı için içeriyor:
+    //  YD optionu -> sadece Türkiye DIŞI satırlar (ülke sayısı), TR optionu -> sadece Türkiye satırları (dağıtım bölgesi sayısı)
+    const mine=(list||[]).filter(r=>o.scope==='YurtIci' ? isTurkey(r.country) : !isTurkey(r.country));
+    if(mine.length){ o.ssHit=true;
+      o.ssN=o.scope==='YurtIci' ? new Set(mine.map(r=>r.region||('#'+r.idx))).size : new Set(mine.map(r=>r.country||('#'+r.idx))).size;
+      o.ssAvg=mine.reduce((a,r)=>a+r.pct,0)/mine.length; }
     else { o.ssHit=false; o.ssN=0; o.ssAvg=null; } }
 function isTurkey(c){ const u=String(c||'').toLocaleUpperCase('tr-TR').replace(/İ/g,'I').replace(/Ü/g,'U').replace(/[^A-Z]/g,''); return u==='TURKIYE'||u==='TURKEY'; }
 }
